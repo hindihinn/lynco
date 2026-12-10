@@ -82,8 +82,7 @@ class DailyReportExportPayload {
   double get cashSalesToday => paymentSummary['Tunai']?.total ?? 0;
   double get totalReceivedAll =>
       paymentSummary.values.fold<double>(0, (s, v) => s + v.total);
-  double get expectedCash =>
-      openingFloat + cashSalesToday - cashExpensesTotal;
+  double get expectedCash => openingFloat + cashSalesToday - cashExpensesTotal;
   double get actualCash {
     double sum = 0;
     cashOpnameCounts.forEach((d, q) => sum += d * q);
@@ -122,16 +121,16 @@ class ReportExportService {
   static final _dfFile = DateFormat('yyyyMMdd');
 
   /// Mengambil bytes logo toko (dari memori lokal atau download dari URL Supabase Storage)
-  static Future<Uint8List?> resolveStoreLogoBytes(StoreSettings settings) async {
+  static Future<Uint8List?> resolveStoreLogoBytes(
+      StoreSettings settings) async {
     if (settings.logoBytes != null && settings.logoBytes!.isNotEmpty) {
       return settings.logoBytes;
     }
     final url = settings.logoUrl;
     if (url != null && url.startsWith('http')) {
       try {
-        final resp = await http
-            .get(Uri.parse(url))
-            .timeout(const Duration(seconds: 5));
+        final resp =
+            await http.get(Uri.parse(url)).timeout(const Duration(seconds: 5));
         if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
           return resp.bodyBytes;
         }
@@ -235,7 +234,8 @@ class ReportExportService {
       xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
       xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 0),
     );
-    setCell(0, 0, xl.TextCellValue('${data.settings.storeName.toUpperCase()} BOUTIQUE'),
+    setCell(0, 0,
+        xl.TextCellValue('${data.settings.storeName.toUpperCase()} BOUTIQUE'),
         style: titleStyle);
 
     sheet.merge(
@@ -275,7 +275,8 @@ class ReportExportService {
     setCell(2, 5, xl.TextCellValue('${data.shiftName} (${data.floorFilter})'));
     setCell(4, 5, xl.TextCellValue('Supervisor'), style: totalStyle);
     setCell(5, 5, xl.TextCellValue(data.supervisorName));
-    setCell(7, 5, xl.TextCellValue('Modal Awal Kas (Float)'), style: totalStyle);
+    setCell(7, 5, xl.TextCellValue('Modal Awal Kas (Float)'),
+        style: totalStyle);
     setCell(9, 5, xl.IntCellValue(data.openingFloat.round()));
 
     // 5 KPI Strip (Rows 7..8)
@@ -350,13 +351,18 @@ class ReportExportService {
         setCell(8, r, xl.IntCellValue(item.discountAmount.round()));
         setCell(9, r, xl.IntCellValue(item.netTotal.round()));
         setCell(
-            10, r, xl.TextCellValue(DailyReportExportPayload.normalizeMethod(tx.paymentMethod)));
+            10,
+            r,
+            xl.TextCellValue(
+                DailyReportExportPayload.normalizeMethod(tx.paymentMethod)));
         r++;
       }
     }
-    setCell(0, r, xl.TextCellValue('TOTAL PENJUALAN HARIAN'), style: totalStyle);
+    setCell(0, r, xl.TextCellValue('TOTAL PENJUALAN HARIAN'),
+        style: totalStyle);
     setCell(6, r, xl.IntCellValue(totalQty), style: totalStyle);
-    setCell(8, r, xl.IntCellValue(data.totalDiscount.round()), style: totalStyle);
+    setCell(8, r, xl.IntCellValue(data.totalDiscount.round()),
+        style: totalStyle);
     setCell(9, r, xl.IntCellValue(data.netSales.round()), style: totalStyle);
     setCell(10, r, xl.TextCellValue('${data.dayTransactions.length} Transaksi'),
         style: totalStyle);
@@ -370,7 +376,8 @@ class ReportExportService {
     setCell(
       0,
       r,
-      xl.TextCellValue('2. RINCIAN PENGELUARAN KASIR (PETTY CASH / KAS KELUAR)'),
+      xl.TextCellValue(
+          '2. RINCIAN PENGELUARAN KASIR (PETTY CASH / KAS KELUAR)'),
       style: sectionStyle,
     );
     r++;
@@ -411,7 +418,8 @@ class ReportExportService {
       setCell(10, r, xl.TextCellValue(e.source));
       r++;
     }
-    setCell(0, r, xl.TextCellValue('TOTAL PENGELUARAN KASIR'), style: totalStyle);
+    setCell(0, r, xl.TextCellValue('TOTAL PENGELUARAN KASIR'),
+        style: totalStyle);
     setCell(9, r, xl.IntCellValue(data.cashExpensesTotal.round()),
         style: totalStyle);
     setCell(10, r, xl.TextCellValue('${data.dayCashExpenses.length} Item'),
@@ -483,8 +491,7 @@ class ReportExportService {
     catRow++;
 
     final catSum = data.categorySummary;
-    final totalCatVal =
-        catSum.values.fold<double>(0, (s, v) => s + v.total);
+    final totalCatVal = catSum.values.fold<double>(0, (s, v) => s + v.total);
     int totalCatQty = 0;
     for (final entry in catSum.entries) {
       totalCatQty += entry.value.qty;
@@ -626,13 +633,37 @@ class ReportExportService {
     setPnl(2, 2, xl.TextCellValue('Keterangan'), style: tableHeaderStyle);
 
     final pnlRows = [
-      ('Penjualan Kotor (Gross Sales)', mGross.round(), '${allTx.length} Transaksi Selesai'),
+      (
+        'Penjualan Kotor (Gross Sales)',
+        mGross.round(),
+        '${allTx.length} Transaksi Selesai'
+      ),
       ('Total Diskon Member & Voucher', -mDisc.round(), 'Potongan promo & VIP'),
-      ('Penjualan Bersih (Ex. PPN)', mNetExTax.round(), 'Omzet murni sebelum pajak'),
-      ('Harga Pokok Penjualan (HPP)', -mCogs.round(), 'Total biaya pokok barang'),
-      ('Laba Kotor (Gross Profit)', mGrossProfit.round(), 'Margin kotor produk'),
-      ('Total Biaya Operasional', -mExpenses.round(), '${data.allExpenses.length} Pos Beban'),
-      ('Laba Bersih (Net Profit)', mNetProfit.round(), 'Profit bersih berjalan'),
+      (
+        'Penjualan Bersih (Ex. PPN)',
+        mNetExTax.round(),
+        'Omzet murni sebelum pajak'
+      ),
+      (
+        'Harga Pokok Penjualan (HPP)',
+        -mCogs.round(),
+        'Total biaya pokok barang'
+      ),
+      (
+        'Laba Kotor (Gross Profit)',
+        mGrossProfit.round(),
+        'Margin kotor produk'
+      ),
+      (
+        'Total Biaya Operasional',
+        -mExpenses.round(),
+        '${data.allExpenses.length} Pos Beban'
+      ),
+      (
+        'Laba Bersih (Net Profit)',
+        mNetProfit.round(),
+        'Profit bersih berjalan'
+      ),
       ('Info: PPN Dipungut', mTax.round(), 'Titipan pajak PPN'),
     ];
     for (int i = 0; i < pnlRows.length; i++) {
@@ -804,8 +835,8 @@ class ReportExportService {
                     _pdfSafe(
                         '${data.periodLabel ?? _dfDate.format(data.reportDate)} (${data.floorFilter})')),
                 _pdfMetaCol('No. Dokumen', data.documentNo),
-                _pdfMetaCol('Shift / Kasir',
-                    '${data.cashierName}\n${data.shiftName}'),
+                _pdfMetaCol(
+                    'Shift / Kasir', '${data.cashierName}\n${data.shiftName}'),
                 _pdfMetaCol('Supervisor / Float',
                     '${data.supervisorName}\nModal: ${LyFormat.rupiah(data.openingFloat)}'),
               ],
@@ -835,8 +866,8 @@ class ReportExportService {
           pw.SizedBox(height: 12),
 
           // SECTION 1: SALES TABLE
-          _pdfSectionHeader('1. RINCIAN TRANSAKSI PENJUALAN HARIAN', espresso,
-              brassGlow),
+          _pdfSectionHeader(
+              '1. RINCIAN TRANSAKSI PENJUALAN HARIAN', espresso, brassGlow),
           pw.SizedBox(height: 5),
           if (txTableData.isEmpty)
             pw.Text('Belum ada transaksi penjualan selesai pada tanggal ini.',
@@ -1017,10 +1048,8 @@ class ReportExportService {
                 child: pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
-                    _pdfSectionHeader(
-                        '4. OPNAME KAS FISIK & REKONSILIASI',
-                        espresso,
-                        brassGlow),
+                    _pdfSectionHeader('4. OPNAME KAS FISIK & REKONSILIASI',
+                        espresso, brassGlow),
                     pw.SizedBox(height: 4),
                     pw.TableHelper.fromTextArray(
                       headerStyle: pw.TextStyle(
@@ -1075,9 +1104,8 @@ class ReportExportService {
                             'Selisih (${data.reconciliationStatus})',
                             LyFormat.rupiah(data.cashDifference),
                             bold: true,
-                            valueColor: data.cashDifference.round() == 0
-                                ? green
-                                : red,
+                            valueColor:
+                                data.cashDifference.round() == 0 ? green : red,
                           ),
                         ],
                       ),
@@ -1166,8 +1194,7 @@ class ReportExportService {
         .replaceAll('”', '"');
   }
 
-  static pw.Widget _pdfSectionHeader(
-      String title, PdfColor bg, PdfColor fg) {
+  static pw.Widget _pdfSectionHeader(String title, PdfColor bg, PdfColor fg) {
     return pw.Container(
       width: double.infinity,
       padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -1196,8 +1223,7 @@ class ReportExportService {
                   fontSize: 7, color: PdfColor.fromInt(0xFF725E51))),
           pw.SizedBox(height: 2),
           pw.Text(value,
-              style: pw.TextStyle(
-                  fontSize: 8, fontWeight: pw.FontWeight.bold)),
+              style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
         ],
       ),
     );
@@ -1217,15 +1243,11 @@ class ReportExportService {
           children: [
             pw.Text(label,
                 style: pw.TextStyle(
-                    fontSize: 6.5,
-                    fontWeight: pw.FontWeight.bold,
-                    color: fg)),
+                    fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: fg)),
             pw.SizedBox(height: 3),
             pw.Text(value,
                 style: pw.TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: pw.FontWeight.bold,
-                    color: fg)),
+                    fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: fg)),
           ],
         ),
       ),

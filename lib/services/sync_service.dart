@@ -216,7 +216,8 @@ class SyncService {
       bool success = false;
       String? lastErr;
 
-      // Retry ringan (maks 2 percobaan ulang) untuk error jaringan sementara
+      // Retry ringan (maks 2 percobaan ulang) + self-healing FK (PostgreSQL 23503)
+      bool fkHealed = false;
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
           final uploadedImageUrl = await remote.pushQueueItem(item);
@@ -234,6 +235,16 @@ class SyncService {
           break;
         } catch (e) {
           lastErr = e.toString();
+          final isFkViolation = lastErr.contains('23503') ||
+              lastErr.toLowerCase().contains('foreign key constraint');
+          if (isFkViolation && !fkHealed) {
+            fkHealed = true;
+            final healed = await _healMissingParentsForQueueItem(item);
+            if (healed) {
+              // Langsung coba ulang push item setelah parent selesai di-upsert ke Supabase
+              continue;
+            }
+          }
           if (attempt < 2) {
             await Future.delayed(Duration(milliseconds: 250 * (attempt + 1)));
           }
@@ -249,6 +260,106 @@ class SyncService {
     }
 
     return pushed;
+  }
+
+  /// Self-Healing untuk PostgreSQL Foreign Key Violation (code 23503):
+  /// Jika child record (`product_variants`, `stock_mutations`, `transactions`,
+  /// `restock_receipts`, `defect_returns`) gagal dikirim karena parent (`products`
+  /// atau `members`) belum ada di Supabase, otomatis push parent dari SQLite lokal dulu.
+  Future<bool> _healMissingParentsForQueueItem(SyncQueueItem item) async {
+    bool healedAny = false;
+    final payload = item.payload;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    // 1. Kumpulkan semua product_id yang direferensikan
+    final productIds = <String>{};
+    final directPid = payload['product_id']?.toString();
+    if (directPid != null && directPid.isNotEmpty) {
+      productIds.add(directPid);
+    }
+    final txItems = payload['_items'];
+    if (txItems is List) {
+      for (final raw in txItems) {
+        if (raw is Map) {
+          final pid = raw['product_id']?.toString();
+          if (pid != null && pid.isNotEmpty) productIds.add(pid);
+        }
+      }
+    }
+
+    if (productIds.isNotEmpty) {
+      final localProducts = await localDb.getProducts();
+      for (final pid in productIds) {
+        final match = localProducts.where((p) => p.id == pid).firstOrNull;
+        if (match == null) continue;
+        try {
+          final parentItem = SyncQueueItem(
+            id: -1,
+            entityTable: 'products',
+            entityId: match.id,
+            action: 'upsert',
+            payload: {
+              'id': match.id,
+              'sku': match.sku,
+              'name': match.name,
+              'category': match.category,
+              'price': match.price,
+              'discount_price': match.discountPrice,
+              'cost_price': match.costPrice,
+              'image_url': match.imageUrl,
+              'badge': match.badge,
+              'description': match.description,
+              'is_active': true,
+              'updated_at': nowIso,
+              '_variants': match.variants
+                  .map((v) => {...v.toJson(), 'updated_at': nowIso})
+                  .toList(),
+            },
+            createdAt: DateTime.now(),
+          );
+          await remote.pushQueueItem(parentItem);
+          healedAny = true;
+        } catch (e) {
+          debugPrint('FK self-heal product $pid failed: $e');
+        }
+      }
+    }
+
+    // 2. Pastikan member parent juga ada jika direferensikan oleh transaksi
+    final memberId = payload['member_id']?.toString();
+    if (memberId != null && memberId.isNotEmpty) {
+      final localMembers = await localDb.getMembers();
+      final mem = localMembers.where((m) => m.id == memberId).firstOrNull;
+      if (mem != null) {
+        try {
+          final memItem = SyncQueueItem(
+            id: -2,
+            entityTable: 'members',
+            entityId: mem.id,
+            action: 'upsert',
+            payload: {
+              'id': mem.id,
+              'name': mem.name,
+              'phone': mem.phone,
+              'email': mem.email,
+              'tier': mem.tier,
+              'discount_percent': mem.discountPercent,
+              'points': mem.points,
+              'total_spent': mem.totalSpent,
+              'preferences': mem.preferences,
+              'updated_at': nowIso,
+            },
+            createdAt: DateTime.now(),
+          );
+          await remote.pushQueueItem(memItem);
+          healedAny = true;
+        } catch (e) {
+          debugPrint('FK self-heal member $memberId failed: $e');
+        }
+      }
+    }
+
+    return healedAny;
   }
 
   Future<int> _pullRemoteInternal({DateTime? since}) async {
@@ -318,6 +429,24 @@ class SyncService {
     if (remoteSettings != null) {
       await localDb.saveSettings(remoteSettings,
           isSynced: true, respectLocalUnsynced: true);
+      mergedCount++;
+    }
+
+    final remoteRestocks = await remote.fetchRestockReceipts(since: since);
+    for (final r in remoteRestocks) {
+      await localDb.saveRestockReceipt(r, isSynced: true);
+      mergedCount++;
+    }
+
+    final remoteDefects = await remote.fetchDefectReturns(since: since);
+    for (final d in remoteDefects) {
+      await localDb.saveDefectReturn(d, isSynced: true);
+      mergedCount++;
+    }
+
+    final remoteAudits = await remote.fetchStockOpnameAudits(since: since);
+    for (final a in remoteAudits) {
+      await localDb.saveStockOpnameAudit(a, isSynced: true);
       mergedCount++;
     }
 

@@ -207,8 +207,54 @@ class SupabaseService {
     final list = (res as List)
         .map((e) => Product.fromJson(Map<String, dynamic>.from(e)))
         .toList();
-    if (since == null && list.isEmpty) return seedProducts();
+    if (since == null && list.isEmpty) {
+      final seeds = seedProducts();
+      await _upsertSeedProductsToCloud(seeds);
+      return seeds;
+    }
     return list;
+  }
+
+  /// Jika tabel `products` di Supabase masih kosong pada sinkronisasi awal,
+  /// dorong katalog awal + variannya ke cloud agar foreign key `product_variants`
+  /// & `stock_mutations` selalu valid saat ada mutasi stok / transaksi.
+  Future<void> _upsertSeedProductsToCloud(List<Product> seeds) async {
+    if (!isLive || seeds.isEmpty) return;
+    try {
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final pRows = seeds
+          .map((p) => {
+                'id': p.id,
+                'sku': p.sku,
+                'name': p.name,
+                'category': p.category,
+                'price': p.price,
+                'discount_price': p.discountPrice,
+                'cost_price': p.costPrice,
+                'image_url': p.imageUrl,
+                'badge': p.badge,
+                'description': p.description,
+                'is_active': true,
+                'updated_at': nowIso,
+              })
+          .toList();
+      await _client.from('products').upsert(pRows, onConflict: 'id');
+
+      final vRows = <Map<String, dynamic>>[];
+      for (final p in seeds) {
+        for (final v in p.variants) {
+          vRows.add({
+            ...v.toJson(),
+            'updated_at': nowIso,
+          });
+        }
+      }
+      if (vRows.isNotEmpty) {
+        await _client.from('product_variants').upsert(vRows, onConflict: 'id');
+      }
+    } catch (_) {
+      // Abaikan jika gagal (mis. koneksi terputus); self-healing FK tetap aktif saat push
+    }
   }
 
   Future<List<ProductVariant>> fetchUpdatedVariantsSince(DateTime since) async {
@@ -311,6 +357,57 @@ class SupabaseService {
     final res = await query.maybeSingle();
     if (res == null) return null;
     return StoreSettings.fromJson(Map<String, dynamic>.from(res));
+  }
+
+  Future<List<RestockReceipt>> fetchRestockReceipts({DateTime? since}) async {
+    if (!isLive) return [];
+    try {
+      var query = _client.from('restock_receipts').select();
+      if (since != null) {
+        query = query.gt('created_at', since.toUtc().toIso8601String());
+      }
+      final res = await query.order('created_at', ascending: false).limit(100);
+      return (res as List)
+          .map((e) => RestockReceipt.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<DefectReturnRecord>> fetchDefectReturns({DateTime? since}) async {
+    if (!isLive) return [];
+    try {
+      var query = _client.from('defect_returns').select();
+      if (since != null) {
+        query = query.gt('updated_at', since.toUtc().toIso8601String());
+      }
+      final res = await query.order('reported_at', ascending: false).limit(100);
+      return (res as List)
+          .map((e) => DefectReturnRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<StockOpnameAuditRecord>> fetchStockOpnameAudits(
+      {DateTime? since}) async {
+    if (!isLive) return [];
+    try {
+      var query = _client.from('stock_opname_audits').select();
+      if (since != null) {
+        query = query.gt('updated_at', since.toUtc().toIso8601String());
+      }
+      final res =
+          await query.order('conducted_at', ascending: false).limit(100);
+      return (res as List)
+          .map((e) =>
+              StockOpnameAuditRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   // =========================================================================

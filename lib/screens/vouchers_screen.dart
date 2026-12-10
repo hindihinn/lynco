@@ -17,14 +17,11 @@ class VouchersScreen extends StatelessWidget {
     final codeCtrl = TextEditingController(text: existing?.code ?? '');
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final valCtrl = TextEditingController(
-      text: existing != null
-          ? existing.discountValue.toStringAsFixed(0)
-          : '10',
+      text: existing != null ? existing.discountValue.toStringAsFixed(0) : '10',
     );
     final minCtrl = TextEditingController(
-      text: existing != null
-          ? existing.minPurchase.toStringAsFixed(0)
-          : '300000',
+      text:
+          existing != null ? existing.minPurchase.toStringAsFixed(0) : '300000',
     );
     String type = existing?.discountType ?? 'percent';
 
@@ -45,8 +42,8 @@ class VouchersScreen extends StatelessWidget {
                   TextField(
                     controller: codeCtrl,
                     textCapitalization: TextCapitalization.characters,
-                    decoration:
-                        const InputDecoration(labelText: 'Kode Diskon / Voucher'),
+                    decoration: const InputDecoration(
+                        labelText: 'Kode Diskon / Voucher'),
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -84,8 +81,8 @@ class VouchersScreen extends StatelessWidget {
                   TextField(
                     controller: minCtrl,
                     keyboardType: TextInputType.number,
-                    decoration:
-                        const InputDecoration(labelText: 'Minimal Belanja (Rp)'),
+                    decoration: const InputDecoration(
+                        labelText: 'Minimal Belanja (Rp)'),
                   ),
                 ],
               ),
@@ -154,7 +151,8 @@ class VouchersScreen extends StatelessWidget {
             child: const Text('Batal'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: LyColors.statusRed),
+            style:
+                ElevatedButton.styleFrom(backgroundColor: LyColors.statusRed),
             onPressed: () async {
               final err = await pos.deleteVoucher(v.id);
               if (ctx.mounted) Navigator.pop(ctx);

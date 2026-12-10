@@ -15,8 +15,10 @@ import 'package:ly_and_co_pos/widgets/date_period_filter_bar.dart';
 /// Fake SupabaseService untuk menguji Auto-Sync FIFO, Retry, Idempotency & Smart Pull
 class _FakeRemoteSupabaseService extends SupabaseService {
   final List<SyncQueueItem> pushedItems = [];
+  final Set<String> remoteProductIds = {};
   int pullCalls = 0;
   int failNextPushes = 0;
+  bool enforceProductFk = false;
 
   _FakeRemoteSupabaseService() : super(supabaseInitialized: true);
 
@@ -28,6 +30,17 @@ class _FakeRemoteSupabaseService extends SupabaseService {
     if (failNextPushes > 0) {
       failNextPushes--;
       throw Exception('Simulated transient network timeout');
+    }
+    if (enforceProductFk && item.entityTable == 'products') {
+      remoteProductIds.add(item.entityId);
+    }
+    if (enforceProductFk && item.entityTable == 'product_variants') {
+      final pid = item.payload['product_id']?.toString() ?? '';
+      if (!remoteProductIds.contains(pid)) {
+        throw Exception(
+          'PostgrestException(message: insert or update on table "product_variants" violates foreign key constraint "product_variants_product_id_fkey", code: 23503, details: Key is not present in table "products".)',
+        );
+      }
     }
     pushedItems.add(item);
     return null;
@@ -67,6 +80,19 @@ class _FakeRemoteSupabaseService extends SupabaseService {
 
   @override
   Future<StoreSettings?> fetchSettings({DateTime? since}) async => null;
+
+  @override
+  Future<List<RestockReceipt>> fetchRestockReceipts({DateTime? since}) async =>
+      [];
+
+  @override
+  Future<List<DefectReturnRecord>> fetchDefectReturns({DateTime? since}) async =>
+      [];
+
+  @override
+  Future<List<StockOpnameAuditRecord>> fetchStockOpnameAudits(
+          {DateTime? since}) async =>
+      [];
 
   @override
   Future<StorageStats> fetchStorageStats() async =>
@@ -281,6 +307,45 @@ void main() {
       final secondSync = await pos.manualSync(forcePull: false);
       expect(secondSync.skippedPullUpToDate, isTrue);
       expect(fakeRemote.pullCalls, pullCallsBefore);
+    });
+
+    test(
+        'SyncService self-heals PostgreSQL 23503 foreign key violation by pushing missing parent product first',
+        () async {
+      final db = LocalDatabaseService(inMemory: true);
+      final conn = ConnectivityService(mockMode: true, initialOnline: false);
+      final fakeRemote = _FakeRemoteSupabaseService()..enforceProductFk = true;
+
+      final pos = _createTestProvider(
+        localDb: db,
+        connectivity: conn,
+        remote: fakeRemote,
+        autoLoad: false,
+      );
+      addTearDown(() async {
+        pos.dispose();
+        await db.close();
+      });
+
+      await pos.loadInitialData();
+      // Mutate a variant of a locally seeded product (not yet in remoteProductIds!)
+      final prod = pos.products.first;
+      final variant = prod.variants.first;
+      await pos.applyVariantStockMatrix(
+        product: prod,
+        floor: 'Lantai 1',
+        additionsByVariantId: {variant.id: 2},
+        supplierName: 'Supplier FK Test',
+        note: 'Uji self-healing FK 23503',
+      );
+      expect(await db.getPendingQueueCount(), greaterThan(0));
+
+      // Go online & sync: fakeRemote throws 23503 for product_variants -> SyncService auto-pushes parent product & retries!
+      conn.setMockOnline(true);
+      final res = await pos.manualSync(forcePull: false);
+      expect(res.error, isNull);
+      expect(await db.getPendingQueueCount(), 0);
+      expect(fakeRemote.remoteProductIds.contains(prod.id), isTrue);
     });
 
     test('StaffUser CRUD, supervisor PIN authorization & DB capacity monitoring',

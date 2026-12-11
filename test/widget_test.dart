@@ -95,6 +95,15 @@ class _FakeRemoteSupabaseService extends SupabaseService {
       [];
 
   @override
+  Future<List<FloorTransferRecord>> fetchFloorTransfers(
+          {DateTime? since}) async =>
+      [];
+
+  @override
+  Future<List<RestockOrderRecord>> fetchRestockOrders({DateTime? since}) async =>
+      [];
+
+  @override
   Future<StorageStats> fetchStorageStats() async =>
       StorageStats(fileCount: 8, totalBytes: 1024 * 1024);
 }
@@ -1013,12 +1022,17 @@ void main() {
       expect(find.text('Keranjang Kasir'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // Navigate Stock 3 tabs in Phone Landscape
+      // Navigate Stock tabs & Stock Opname menu in Phone Landscape
       pos.setMenu(AppMenu.stock);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transfer Lantai (0)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Retur Cacat (0)'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Audit Opname (0)'));
+      await tester.ensureVisible(find.text('Monitoring PO (0)'));
+      await tester.tap(find.text('Monitoring PO (0)'));
+      await tester.pumpAndSettle();
+      pos.setMenu(AppMenu.stockOpname);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
@@ -1030,9 +1044,10 @@ void main() {
       expect(find.text('Proses Pembayaran'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'POS at 1024x600');
 
-      // Check Catalog, Members, Vouchers, Transactions, Settings in Compact Tablet Landscape
+      // Check Catalog, StockOpname, Members, Vouchers, Transactions, Settings in Compact Tablet Landscape
       for (final menu in [
         AppMenu.catalog,
+        AppMenu.stockOpname,
         AppMenu.members,
         AppMenu.vouchers,
         AppMenu.transactions,
@@ -1042,6 +1057,131 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: '$menu at 1024x600');
       }
+    });
+  });
+
+  group('Sesi 2 Inventory & Monitoring Suite', () {
+    test(
+        'Item 1, 2, 3, 4 & 5: Historical Floor Transfer (User/Item/Qty/Reason), Sup-Owner PO Restock Monitoring + Auto-Restock, Relational Excel Export, & Catalog Search Modes (Prefix/Middle/Suffix/SKU)',
+        () async {
+      final db = LocalDatabaseService(inMemory: true);
+      final pos = _createTestProvider(localDb: db, autoLoginAsAdmin: true);
+      addTearDown(() async {
+        pos.dispose();
+        await db.close();
+      });
+
+      final prod = pos.products.first; // Aurelia Pleated Midi Dress (LY-DRS-001)
+      final variant = prod.variants.firstWhere((v) => v.stockFloor1 >= 2);
+      final beforeF1 = variant.stockFloor1;
+      final beforeF2 = variant.stockFloor2;
+
+      // Sesi 2 Item 1: Transfer Lantai mencatat Nama Pengguna, Item, Qty, Reason
+      final trErr = await pos.transferVariantStock(
+        product: prod,
+        variant: variant,
+        fromFloor: 'Lantai 1',
+        toFloor: 'Lantai 2',
+        qty: 2,
+        note: 'Display VIP Lantai 2 habis',
+      );
+      expect(trErr, isNull);
+      expect(variant.stockFloor1, beforeF1 - 2);
+      expect(variant.stockFloor2, beforeF2 + 2);
+      expect(pos.floorTransfers.length, 1);
+      final tr = pos.floorTransfers.first;
+      expect(tr.userName, 'Admin Ly & Co.');
+      expect(tr.productName, prod.name);
+      expect(tr.qty, 2);
+      expect(tr.reason, 'Display VIP Lantai 2 habis');
+
+      // Sesi 2 Item 2: Monitoring Pemesanan / Restock khusus Supervisor-Owner + auto-restock saat Diterima
+      expect(pos.canMonitorRestockOrders, isTrue);
+      expect(pos.canExportInventoryExcel, isTrue);
+      expect(pos.lowStockRestockSuggestions, isNotEmpty);
+
+      final poErr = await pos.createRestockOrder(
+        product: prod,
+        variant: variant,
+        targetFloor: 'Lantai 1',
+        supplierName: 'Atelier Nusantara',
+        orderedQty: 5,
+        trackingNo: 'PO-SUP-01',
+        note: 'Prioritas restock weekend',
+      );
+      expect(poErr, isNull);
+      expect(pos.restockOrders.length, 1);
+      final po = pos.restockOrders.first;
+      expect(po.status, 'Dipesan');
+
+      final f1BeforeReceive = variant.stockFloor1;
+      final updErr = await pos.updateRestockOrderStatus(
+        orderId: po.id,
+        newStatus: 'Diterima',
+        receivedQty: 5,
+        trackingNo: 'RESI-JNE-551',
+      );
+      expect(updErr, isNull);
+      expect(po.status, 'Diterima');
+      expect(po.receivedQty, 5);
+      expect(variant.stockFloor1, f1BeforeReceive + 5);
+      expect(pos.restockReceipts.length, 1);
+
+      // Pastikan Kasir TIDAK bisa mengakses Monitoring Pemesanan Restock maupun Ekspor Excel Inventory
+      await pos.logout();
+      expect(
+        await pos.loginWithCredentials(
+          usernameOrName: 'alya@lyandco.id',
+          password: 'alya123',
+        ),
+        isNull,
+      );
+      expect(pos.canMonitorRestockOrders, isFalse);
+      expect(pos.canExportInventoryExcel, isFalse);
+      expect(
+        await pos.createRestockOrder(
+          product: prod,
+          variant: variant,
+          targetFloor: 'Lantai 1',
+          supplierName: 'Blocked',
+          orderedQty: 3,
+        ),
+        isNotNull,
+      );
+
+      // Sesi 2 Item 3: Ekspor Excel Relasional Stok & Katalog Inventory (5 sheet, valid ZIP/XLSX)
+      final xlsxBytes = ReportExportService.buildInventoryExcelBytes(
+        settings: pos.settings,
+        exportedBy: 'Admin Ly & Co.',
+        exportedRole: StaffRoles.admin,
+        products: pos.products,
+        restockReceipts: pos.restockReceipts,
+        restockOrders: pos.restockOrders,
+        floorTransfers: pos.floorTransfers,
+        stockOpnameAudits: pos.stockOpnameAudits,
+      );
+      expect(xlsxBytes.length, greaterThan(2000));
+      // Valid XLSX header ('PK')
+      expect(xlsxBytes[0], 0x50);
+      expect(xlsxBytes[1], 0x4B);
+
+      // Sesi 2 Item 4: Mode Pencarian Katalog (Depan / Tengah / Akhir / Kode SKU)
+      expect(CatalogSearchMode.prefix.matches(prod, 'Aurelia'), isTrue);
+      expect(CatalogSearchMode.prefix.matches(prod, 'Dress'), isFalse);
+      expect(CatalogSearchMode.middle.matches(prod, 'Pleated'), isTrue);
+      expect(CatalogSearchMode.middle.matches(prod, 'Aurelia'), isFalse);
+      expect(CatalogSearchMode.suffix.matches(prod, 'Dress'), isTrue);
+      expect(CatalogSearchMode.suffix.matches(prod, 'Aurelia'), isFalse);
+      expect(CatalogSearchMode.sku.matches(prod, prod.sku), isTrue);
+      expect(
+        CatalogSearchMode.sku.matches(prod, variant.skuVariant ?? prod.sku),
+        isTrue,
+      );
+
+      // Sesi 2 Item 5: 3 Menu Inventaris terpisah tersedia (catalog, stock, stockOpname)
+      expect(AppMenu.values.contains(AppMenu.catalog), isTrue);
+      expect(AppMenu.values.contains(AppMenu.stock), isTrue);
+      expect(AppMenu.values.contains(AppMenu.stockOpname), isTrue);
     });
   });
 }

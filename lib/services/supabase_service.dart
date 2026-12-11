@@ -410,6 +410,39 @@ class SupabaseService {
     }
   }
 
+  Future<List<FloorTransferRecord>> fetchFloorTransfers(
+      {DateTime? since}) async {
+    if (!isLive) return [];
+    try {
+      var query = _client.from('floor_transfers').select();
+      if (since != null) {
+        query = query.gt('created_at', since.toUtc().toIso8601String());
+      }
+      final res = await query.order('created_at', ascending: false).limit(200);
+      return (res as List)
+          .map((e) => FloorTransferRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<RestockOrderRecord>> fetchRestockOrders({DateTime? since}) async {
+    if (!isLive) return [];
+    try {
+      var query = _client.from('restock_orders').select();
+      if (since != null) {
+        query = query.gt('updated_at', since.toUtc().toIso8601String());
+      }
+      final res = await query.order('ordered_at', ascending: false).limit(200);
+      return (res as List)
+          .map((e) => RestockOrderRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
   // =========================================================================
   // IDEMPOTENT OUTBOX QUEUE DISPATCHER (PUSH TO SUPABASE)
   // Mengembalikan optional URL gambar jika ada deferred image upload
@@ -506,6 +539,14 @@ class SupabaseService {
 
       case 'stock_opname_audits':
         await _client.from('stock_opname_audits').upsert(p, onConflict: 'id');
+        return null;
+
+      case 'floor_transfers':
+        await _client.from('floor_transfers').upsert(p, onConflict: 'id');
+        return null;
+
+      case 'restock_orders':
+        await _client.from('restock_orders').upsert(p, onConflict: 'id');
         return null;
 
       case 'stock_mutations':

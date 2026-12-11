@@ -1330,3 +1330,252 @@ class PrinterConfig {
         'paper_width_mm': paperWidthMm,
       };
 }
+
+/// Mode pencarian Katalog (Sesi 2 Item 4):
+/// Nama (Semua / Depan / Tengah / Akhir) dan Kode SKU / Stock Code
+enum CatalogSearchMode {
+  all, // Cocok di mana saja pada nama atau SKU
+  prefix, // Nama diawali kata kunci (Depan)
+  middle, // Nama mengandung kata kunci di bagian tengah
+  suffix, // Nama diakhiri kata kunci (Akhir)
+  sku, // Kode SKU produk atau SKU varian (Stock Code)
+}
+
+extension CatalogSearchModeX on CatalogSearchMode {
+  String get label => switch (this) {
+        CatalogSearchMode.all => 'Semua',
+        CatalogSearchMode.prefix => 'Nama (Depan)',
+        CatalogSearchMode.middle => 'Nama (Tengah)',
+        CatalogSearchMode.suffix => 'Nama (Akhir)',
+        CatalogSearchMode.sku => 'Kode SKU / Stock',
+      };
+
+  bool matches(Product product, String rawQuery) {
+    final q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    final name = product.name.trim().toLowerCase();
+    final sku = product.sku.trim().toLowerCase();
+    final variantSkus = product.variants
+        .map((v) => (v.skuVariant ?? '').trim().toLowerCase())
+        .where((s) => s.isNotEmpty);
+
+    switch (this) {
+      case CatalogSearchMode.all:
+        return name.contains(q) ||
+            sku.contains(q) ||
+            variantSkus.any((vs) => vs.contains(q));
+      case CatalogSearchMode.prefix:
+        return name.startsWith(q);
+      case CatalogSearchMode.middle:
+        if (!name.contains(q)) return false;
+        // Cocok di bagian tengah (bukan semata awalan & bukan semata akhiran jika panjang memungkinkan)
+        final idx = name.indexOf(q);
+        if (name.length > q.length) {
+          final insideMiddle = idx > 0 && (idx + q.length) < name.length;
+          if (insideMiddle) return true;
+          // Cek kemunculan berikutnya di tengah jika juga muncul di awal
+          final nextIdx = name.indexOf(q, 1);
+          if (nextIdx > 0 && (nextIdx + q.length) < name.length) return true;
+          // Jika kata kunci berupa kata tengah (dipisahkan spasi)
+          final words = name.split(RegExp(r'\s+'));
+          if (words.length >= 3) {
+            for (int i = 1; i < words.length - 1; i++) {
+              if (words[i].contains(q)) return true;
+            }
+          }
+          return false;
+        }
+        return true;
+      case CatalogSearchMode.suffix:
+        return name.endsWith(q);
+      case CatalogSearchMode.sku:
+        return sku.contains(q) || variantSkus.any((vs) => vs.contains(q));
+    }
+  }
+}
+
+/// Riwayat Historical Transfer Lantai (Sesi 2 Item 1):
+/// Nama Pengguna, Item, Qty, Arah Lantai, & Reason / Alasan Transfer
+class FloorTransferRecord {
+  final String id;
+  final String transferNo; // e.g. TRF-LYCO-261211-01
+  final String productId;
+  final String productSku;
+  final String productName;
+  final String variantId;
+  final String variantLabel;
+  final String fromFloor;
+  final String toFloor;
+  final int qty;
+  final String reason;
+  final String userName;
+  final String userRole;
+  final DateTime createdAt;
+
+  const FloorTransferRecord({
+    required this.id,
+    required this.transferNo,
+    required this.productId,
+    required this.productSku,
+    required this.productName,
+    required this.variantId,
+    required this.variantLabel,
+    required this.fromFloor,
+    required this.toFloor,
+    required this.qty,
+    required this.reason,
+    required this.userName,
+    required this.userRole,
+    required this.createdAt,
+  });
+
+  factory FloorTransferRecord.fromJson(Map<String, dynamic> json) =>
+      FloorTransferRecord(
+        id: json['id'].toString(),
+        transferNo: json['transfer_no']?.toString() ?? '',
+        productId: json['product_id']?.toString() ?? '',
+        productSku: json['product_sku']?.toString() ?? '',
+        productName: json['product_name']?.toString() ?? '',
+        variantId: json['variant_id']?.toString() ?? '',
+        variantLabel: json['variant_label']?.toString() ?? '',
+        fromFloor: json['from_floor']?.toString() ?? 'Lantai 1',
+        toFloor: json['to_floor']?.toString() ?? 'Lantai 2',
+        qty: (json['qty'] as num?)?.toInt() ?? 0,
+        reason: json['reason']?.toString() ?? '',
+        userName: json['user_name']?.toString() ?? 'Staff',
+        userRole: json['user_role']?.toString() ?? 'Kasir',
+        createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ??
+            DateTime.now(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'transfer_no': transferNo,
+        'product_id': productId,
+        'product_sku': productSku,
+        'product_name': productName,
+        'variant_id': variantId,
+        'variant_label': variantLabel,
+        'from_floor': fromFloor,
+        'to_floor': toFloor,
+        'qty': qty,
+        'reason': reason,
+        'user_name': userName,
+        'user_role': userRole,
+        'created_at': createdAt.toUtc().toIso8601String(),
+      };
+}
+
+/// Monitoring Pemesanan / Restock PO Khusus Supervisor (Manager) & Owner (Admin)
+/// Relasional langsung terhadap products & product_variants (Sesi 2 Item 2)
+class RestockOrderRecord {
+  static const List<String> statusFlow = [
+    'Dipesan',
+    'Diproses Supplier',
+    'Dikirim',
+    'Diterima',
+    'Dibatalkan',
+  ];
+
+  final String id;
+  final String poNumber; // e.g. PO-LYCO-261211-01
+  final String productId;
+  final String productSku;
+  final String productName;
+  final String variantId;
+  final String variantLabel;
+  final String targetFloor;
+  final String supplierName;
+  final int orderedQty;
+  int receivedQty;
+  final double unitCost;
+  String status;
+  String trackingNo;
+  String note;
+  final String orderedBy;
+  final DateTime orderedAt;
+  final DateTime? expectedDate;
+  DateTime? receivedAt;
+
+  RestockOrderRecord({
+    required this.id,
+    required this.poNumber,
+    required this.productId,
+    required this.productSku,
+    required this.productName,
+    required this.variantId,
+    required this.variantLabel,
+    required this.targetFloor,
+    required this.supplierName,
+    required this.orderedQty,
+    this.receivedQty = 0,
+    this.unitCost = 0,
+    this.status = 'Dipesan',
+    this.trackingNo = '',
+    this.note = '',
+    required this.orderedBy,
+    required this.orderedAt,
+    this.expectedDate,
+    this.receivedAt,
+  });
+
+  double get estimatedTotalCost => orderedQty * unitCost;
+  bool get isCompleted => status == 'Diterima';
+  bool get isCancelled => status == 'Dibatalkan';
+  bool get isOpen => !isCompleted && !isCancelled;
+
+  int get stageIndex {
+    final i = statusFlow.indexOf(status);
+    return i < 0 ? 0 : i;
+  }
+
+  factory RestockOrderRecord.fromJson(Map<String, dynamic> json) =>
+      RestockOrderRecord(
+        id: json['id'].toString(),
+        poNumber: json['po_number']?.toString() ?? '',
+        productId: json['product_id']?.toString() ?? '',
+        productSku: json['product_sku']?.toString() ?? '',
+        productName: json['product_name']?.toString() ?? '',
+        variantId: json['variant_id']?.toString() ?? '',
+        variantLabel: json['variant_label']?.toString() ?? '',
+        targetFloor: json['target_floor']?.toString() ?? 'Lantai 1',
+        supplierName: json['supplier_name']?.toString() ?? '',
+        orderedQty: (json['ordered_qty'] as num?)?.toInt() ?? 0,
+        receivedQty: (json['received_qty'] as num?)?.toInt() ?? 0,
+        unitCost: (json['unit_cost'] as num?)?.toDouble() ?? 0,
+        status: json['status']?.toString() ?? 'Dipesan',
+        trackingNo: json['tracking_no']?.toString() ?? '',
+        note: json['note']?.toString() ?? '',
+        orderedBy: json['ordered_by']?.toString() ?? 'Admin',
+        orderedAt: DateTime.tryParse(json['ordered_at']?.toString() ?? '') ??
+            DateTime.now(),
+        expectedDate: json['expected_date'] != null
+            ? DateTime.tryParse(json['expected_date'].toString())
+            : null,
+        receivedAt: json['received_at'] != null
+            ? DateTime.tryParse(json['received_at'].toString())
+            : null,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'po_number': poNumber,
+        'product_id': productId,
+        'product_sku': productSku,
+        'product_name': productName,
+        'variant_id': variantId,
+        'variant_label': variantLabel,
+        'target_floor': targetFloor,
+        'supplier_name': supplierName,
+        'ordered_qty': orderedQty,
+        'received_qty': receivedQty,
+        'unit_cost': unitCost,
+        'status': status,
+        'tracking_no': trackingNo,
+        'note': note,
+        'ordered_by': orderedBy,
+        'ordered_at': orderedAt.toUtc().toIso8601String(),
+        'expected_date': expectedDate?.toUtc().toIso8601String(),
+        'received_at': receivedAt?.toUtc().toIso8601String(),
+      };
+}

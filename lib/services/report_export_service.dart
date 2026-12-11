@@ -1359,4 +1359,417 @@ class ReportExportService {
     }
     return savedPath;
   }
+
+  // ===========================================================================
+  // 4. EKSPOR DATA RELASIONAL STOK & KATALOG INVENTORY (.XLSX)
+  //    KHUSUS SUPERVISOR / MANAGER & OWNER / ADMIN (SESI 2 ITEM 3)
+  // ===========================================================================
+  static Uint8List buildInventoryExcelBytes({
+    required StoreSettings settings,
+    required String exportedBy,
+    required String exportedRole,
+    required List<Product> products,
+    required List<RestockReceipt> restockReceipts,
+    required List<RestockOrderRecord> restockOrders,
+    required List<FloorTransferRecord> floorTransfers,
+    required List<StockOpnameAuditRecord> stockOpnameAudits,
+  }) {
+    final excel = xl.Excel.createExcel();
+    final dfDateTime = DateFormat('dd/MM/yyyy HH:mm');
+    final dfShort = DateFormat('dd/MM/yyyy');
+
+    final titleStyle = xl.CellStyle(
+      bold: true,
+      fontSize: 14,
+      fontColorHex: xl.ExcelColor.fromHexString('#FAF7F2'),
+      backgroundColorHex: xl.ExcelColor.fromHexString('#261C15'),
+      horizontalAlign: xl.HorizontalAlign.Left,
+    );
+    final headerStyle = xl.CellStyle(
+      bold: true,
+      fontSize: 10,
+      fontColorHex: xl.ExcelColor.fromHexString('#3A2A20'),
+      backgroundColorHex: xl.ExcelColor.fromHexString('#EFE3D0'),
+      horizontalAlign: xl.HorizontalAlign.Center,
+    );
+    final totalStyle = xl.CellStyle(
+      bold: true,
+      fontSize: 10,
+      fontColorHex: xl.ExcelColor.fromHexString('#261C15'),
+      backgroundColorHex: xl.ExcelColor.fromHexString('#F5EDE0'),
+    );
+
+    void writeRow(xl.Sheet sh, int row, List<xl.CellValue> vals,
+        {xl.CellStyle? style}) {
+      for (int c = 0; c < vals.length; c++) {
+        final cell = sh.cell(
+          xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: row),
+        );
+        cell.value = vals[c];
+        if (style != null) cell.cellStyle = style;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // SHEET 1: KATALOG PRODUK MASTER
+    // -------------------------------------------------------------------------
+    const s1Name = 'Katalog_Produk';
+    excel.rename(excel.getDefaultSheet() ?? 'Sheet1', s1Name);
+    final s1 = excel[s1Name];
+    s1.merge(
+      xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
+      xl.CellIndex.indexByColumnRow(columnIndex: 14, rowIndex: 0),
+    );
+    writeRow(
+      s1,
+      0,
+      [
+        xl.TextCellValue(
+          '${settings.storeName.toUpperCase()} — DATA RELASIONAL KATALOG & STOK INVENTORY (${dfDateTime.format(DateTime.now())})',
+        ),
+      ],
+      style: titleStyle,
+    );
+    writeRow(s1, 1, [
+      xl.TextCellValue('Ditarik oleh: $exportedBy ($exportedRole)'),
+      xl.TextCellValue('Total Produk: ${products.length} SKU'),
+      xl.TextCellValue(
+        'Total Stok: ${products.fold<int>(0, (s, p) => s + p.totalStock)} pcs',
+      ),
+    ]);
+    writeRow(
+      s1,
+      3,
+      [
+        xl.TextCellValue('No'),
+        xl.TextCellValue('Kode SKU'),
+        xl.TextCellValue('Nama Produk'),
+        xl.TextCellValue('Kategori'),
+        xl.TextCellValue('Harga Awal (Rp)'),
+        xl.TextCellValue('Harga Diskon (Rp)'),
+        xl.TextCellValue('Diskon (%)'),
+        xl.TextCellValue('Harga Efektif (Rp)'),
+        xl.TextCellValue('HPP / Modal (Rp)'),
+        xl.TextCellValue('Margin (%)'),
+        xl.TextCellValue('Jml Varian'),
+        xl.TextCellValue('Stok Lt. 1'),
+        xl.TextCellValue('Stok Lt. 2'),
+        xl.TextCellValue('Total Stok'),
+        xl.TextCellValue('Nilai Modal Total (Rp)'),
+      ],
+      style: headerStyle,
+    );
+
+    int r1 = 4;
+    int sumF1 = 0;
+    int sumF2 = 0;
+    int sumTot = 0;
+    double sumCostVal = 0;
+    for (int i = 0; i < products.length; i++) {
+      final p = products[i];
+      final f1 = p.totalStockForFloor('Lantai 1');
+      final f2 = p.totalStockForFloor('Lantai 2');
+      final tot = p.totalStock;
+      final costVal = tot * p.costPrice;
+      sumF1 += f1;
+      sumF2 += f2;
+      sumTot += tot;
+      sumCostVal += costVal;
+      writeRow(s1, r1++, [
+        xl.IntCellValue(i + 1),
+        xl.TextCellValue(p.sku),
+        xl.TextCellValue(p.name),
+        xl.TextCellValue(p.category),
+        xl.IntCellValue(p.price.round()),
+        xl.IntCellValue(p.hasDiscount ? p.discountPrice!.round() : 0),
+        xl.TextCellValue(
+            p.hasDiscount ? '${p.discountPercent.toStringAsFixed(1)}%' : '-'),
+        xl.IntCellValue(p.effectivePrice.round()),
+        xl.IntCellValue(p.costPrice.round()),
+        xl.TextCellValue('${p.marginPercent.toStringAsFixed(1)}%'),
+        xl.IntCellValue(p.variants.length),
+        xl.IntCellValue(f1),
+        xl.IntCellValue(f2),
+        xl.IntCellValue(tot),
+        xl.IntCellValue(costVal.round()),
+      ]);
+    }
+    writeRow(
+      s1,
+      r1,
+      [
+        xl.TextCellValue(''),
+        xl.TextCellValue('TOTAL'),
+        xl.TextCellValue('${products.length} Produk Master'),
+        xl.TextCellValue(''),
+        xl.TextCellValue(''),
+        xl.TextCellValue(''),
+        xl.TextCellValue(''),
+        xl.TextCellValue(''),
+        xl.TextCellValue(''),
+        xl.TextCellValue(''),
+        xl.IntCellValue(
+            products.fold<int>(0, (s, p) => s + p.variants.length)),
+        xl.IntCellValue(sumF1),
+        xl.IntCellValue(sumF2),
+        xl.IntCellValue(sumTot),
+        xl.IntCellValue(sumCostVal.round()),
+      ],
+      style: totalStyle,
+    );
+
+    // -------------------------------------------------------------------------
+    // SHEET 2: STOK VARIAN RELASIONAL (PRODUCT <-> PRODUCT_VARIANTS)
+    // -------------------------------------------------------------------------
+    final s2 = excel['Stok_Varian_Relasional'];
+    writeRow(
+      s2,
+      0,
+      [
+        xl.TextCellValue('No'),
+        xl.TextCellValue('SKU Induk'),
+        xl.TextCellValue('SKU Varian / Stock Code'),
+        xl.TextCellValue('Nama Produk'),
+        xl.TextCellValue('Kategori'),
+        xl.TextCellValue('Warna'),
+        xl.TextCellValue('Ukuran'),
+        xl.TextCellValue('Stok Lt. 1'),
+        xl.TextCellValue('Stok Lt. 2'),
+        xl.TextCellValue('Total Stok'),
+        xl.TextCellValue('Status Stok'),
+        xl.TextCellValue('HPP Satuan (Rp)'),
+        xl.TextCellValue('Nilai Modal Varian (Rp)'),
+        xl.TextCellValue('Harga Jual Efektif (Rp)'),
+      ],
+      style: headerStyle,
+    );
+    int r2 = 1;
+    int varSeq = 1;
+    for (final p in products) {
+      for (final v in p.variants) {
+        final tot = v.totalStock;
+        final status = tot == 0 ? 'Habis' : (tot <= 4 ? 'Menipis' : 'Aman');
+        writeRow(s2, r2++, [
+          xl.IntCellValue(varSeq++),
+          xl.TextCellValue(p.sku),
+          xl.TextCellValue(v.skuVariant ?? '${p.sku}-${v.sizeLabel}'),
+          xl.TextCellValue(p.name),
+          xl.TextCellValue(p.category),
+          xl.TextCellValue(v.colorName),
+          xl.TextCellValue(v.sizeLabel),
+          xl.IntCellValue(v.stockFloor1),
+          xl.IntCellValue(v.stockFloor2),
+          xl.IntCellValue(tot),
+          xl.TextCellValue(status),
+          xl.IntCellValue(p.costPrice.round()),
+          xl.IntCellValue((tot * p.costPrice).round()),
+          xl.IntCellValue(p.effectivePrice.round()),
+        ]);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // SHEET 3: MONITORING PEMESANAN & PENERIMAAN RESTOCK
+    // -------------------------------------------------------------------------
+    final s3 = excel['Restock_Pemesanan'];
+    writeRow(
+      s3,
+      0,
+      [
+        xl.TextCellValue('No'),
+        xl.TextCellValue('Tipe'),
+        xl.TextCellValue('No. PO / Resi'),
+        xl.TextCellValue('Tanggal'),
+        xl.TextCellValue('Supplier / Toko'),
+        xl.TextCellValue('SKU'),
+        xl.TextCellValue('Produk & Varian'),
+        xl.TextCellValue('Lantai'),
+        xl.TextCellValue('Qty Pesan/Masuk'),
+        xl.TextCellValue('Qty Diterima'),
+        xl.TextCellValue('Est. Total Modal (Rp)'),
+        xl.TextCellValue('Status'),
+        xl.TextCellValue('Petugas'),
+        xl.TextCellValue('Catatan'),
+      ],
+      style: headerStyle,
+    );
+    int r3 = 1;
+    int seq3 = 1;
+    for (final o in restockOrders) {
+      writeRow(s3, r3++, [
+        xl.IntCellValue(seq3++),
+        xl.TextCellValue('PO Pemesanan'),
+        xl.TextCellValue(
+            o.trackingNo.isNotEmpty ? '${o.poNumber} / ${o.trackingNo}' : o.poNumber),
+        xl.TextCellValue(dfShort.format(o.orderedAt)),
+        xl.TextCellValue(o.supplierName),
+        xl.TextCellValue(o.productSku),
+        xl.TextCellValue('${o.productName} (${o.variantLabel})'),
+        xl.TextCellValue(o.targetFloor),
+        xl.IntCellValue(o.orderedQty),
+        xl.IntCellValue(o.receivedQty),
+        xl.IntCellValue(o.estimatedTotalCost.round()),
+        xl.TextCellValue(o.status),
+        xl.TextCellValue(o.orderedBy),
+        xl.TextCellValue(o.note),
+      ]);
+    }
+    for (final rc in restockReceipts) {
+      writeRow(s3, r3++, [
+        xl.IntCellValue(seq3++),
+        xl.TextCellValue('Penerimaan Restock'),
+        xl.TextCellValue(rc.trackingNo.isEmpty ? '-' : rc.trackingNo),
+        xl.TextCellValue(dfShort.format(rc.receiptDate)),
+        xl.TextCellValue(rc.supplierName),
+        xl.TextCellValue('-'),
+        xl.TextCellValue(rc.productName),
+        xl.TextCellValue(rc.floor),
+        xl.IntCellValue(rc.totalQty),
+        xl.IntCellValue(rc.totalQty),
+        xl.IntCellValue(0),
+        xl.TextCellValue('Diterima'),
+        xl.TextCellValue(rc.actorName),
+        xl.TextCellValue(rc.note),
+      ]);
+    }
+
+    // -------------------------------------------------------------------------
+    // SHEET 4: HISTORICAL TRANSFER LANTAI
+    // -------------------------------------------------------------------------
+    final s4 = excel['Transfer_Lantai'];
+    writeRow(
+      s4,
+      0,
+      [
+        xl.TextCellValue('No'),
+        xl.TextCellValue('No. Transfer'),
+        xl.TextCellValue('Waktu'),
+        xl.TextCellValue('Nama Pengguna'),
+        xl.TextCellValue('Role'),
+        xl.TextCellValue('Kode SKU'),
+        xl.TextCellValue('Item & Varian'),
+        xl.TextCellValue('Dari Lantai'),
+        xl.TextCellValue('Ke Lantai'),
+        xl.TextCellValue('Qty'),
+        xl.TextCellValue('Alasan (Reason)'),
+      ],
+      style: headerStyle,
+    );
+    int r4 = 1;
+    for (int i = 0; i < floorTransfers.length; i++) {
+      final t = floorTransfers[i];
+      writeRow(s4, r4++, [
+        xl.IntCellValue(i + 1),
+        xl.TextCellValue(t.transferNo),
+        xl.TextCellValue(dfDateTime.format(t.createdAt)),
+        xl.TextCellValue(t.userName),
+        xl.TextCellValue(t.userRole),
+        xl.TextCellValue(t.productSku),
+        xl.TextCellValue('${t.productName} (${t.variantLabel})'),
+        xl.TextCellValue(t.fromFloor),
+        xl.TextCellValue(t.toFloor),
+        xl.IntCellValue(t.qty),
+        xl.TextCellValue(t.reason),
+      ]);
+    }
+
+    // -------------------------------------------------------------------------
+    // SHEET 5: HISTORICAL AUDIT STOCK OPNAME
+    // -------------------------------------------------------------------------
+    final s5 = excel['Audit_Stock_Opname'];
+    writeRow(
+      s5,
+      0,
+      [
+        xl.TextCellValue('No'),
+        xl.TextCellValue('No. Audit'),
+        xl.TextCellValue('Waktu Opname'),
+        xl.TextCellValue('Lantai'),
+        xl.TextCellValue('Kategori'),
+        xl.TextCellValue('Petugas'),
+        xl.TextCellValue('Role'),
+        xl.TextCellValue('Varian Dicek'),
+        xl.TextCellValue('Jml Selisih'),
+        xl.TextCellValue('Selisih Qty'),
+        xl.TextCellValue('Status Verifikasi'),
+        xl.TextCellValue('Auditor'),
+        xl.TextCellValue('Catatan'),
+      ],
+      style: headerStyle,
+    );
+    int r5 = 1;
+    for (int i = 0; i < stockOpnameAudits.length; i++) {
+      final a = stockOpnameAudits[i];
+      writeRow(s5, r5++, [
+        xl.IntCellValue(i + 1),
+        xl.TextCellValue(a.auditNo),
+        xl.TextCellValue(dfDateTime.format(a.conductedAt)),
+        xl.TextCellValue(a.floor),
+        xl.TextCellValue(a.categoryFilter),
+        xl.TextCellValue(a.conductedBy),
+        xl.TextCellValue(a.conductedRole),
+        xl.IntCellValue(a.totalVariantsChecked),
+        xl.IntCellValue(a.discrepancyCount),
+        xl.IntCellValue(a.totalQtyVariance),
+        xl.TextCellValue(a.auditStatus),
+        xl.TextCellValue(a.auditedBy ?? '-'),
+        xl.TextCellValue(a.auditNote ?? a.note),
+      ]);
+    }
+
+    final encoded = excel.encode();
+    return Uint8List.fromList(encoded ?? const []);
+  }
+
+  /// Simpan & bagikan file Excel Inventory (.xlsx) khusus Supervisor/Owner
+  static Future<String> exportInventoryExcelFile({
+    required StoreSettings settings,
+    required String exportedBy,
+    required String exportedRole,
+    required List<Product> products,
+    required List<RestockReceipt> restockReceipts,
+    required List<RestockOrderRecord> restockOrders,
+    required List<FloorTransferRecord> floorTransfers,
+    required List<StockOpnameAuditRecord> stockOpnameAudits,
+  }) async {
+    final bytes = buildInventoryExcelBytes(
+      settings: settings,
+      exportedBy: exportedBy,
+      exportedRole: exportedRole,
+      products: products,
+      restockReceipts: restockReceipts,
+      restockOrders: restockOrders,
+      floorTransfers: floorTransfers,
+      stockOpnameAudits: stockOpnameAudits,
+    );
+    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final fileName = 'Inventory_Stok_LyAndCo_$stamp.xlsx';
+    if (kIsWeb) {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [
+            XFile.fromData(
+              bytes,
+              name: fileName,
+              mimeType:
+                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            ),
+          ],
+          subject: 'Data Inventory & Stok ${settings.storeName}',
+        ),
+      );
+      return fileName;
+    }
+    final savedPath = await _saveBytesToExportFile(bytes, fileName);
+    if (Platform.isAndroid || Platform.isIOS) {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(savedPath)],
+          subject: 'Data Inventory & Stok ${settings.storeName}',
+          text: 'Penarikan data relasional stok & katalog ($fileName)',
+        ),
+      );
+    }
+    return savedPath;
+  }
 }

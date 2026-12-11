@@ -169,7 +169,8 @@ class SidebarNav extends StatelessWidget {
                     ),
                 ],
                 if (pos.canAccessMenu(AppMenu.catalog) ||
-                    pos.canAccessMenu(AppMenu.stock)) ...[
+                    pos.canAccessMenu(AppMenu.stock) ||
+                    pos.canAccessMenu(AppMenu.stockOpname)) ...[
                   _groupLabel('2. INVENTARIS & STOK'),
                   if (pos.canAccessMenu(AppMenu.catalog))
                     _navItem(
@@ -177,19 +178,32 @@ class SidebarNav extends StatelessWidget {
                       pos,
                       menu: AppMenu.catalog,
                       icon: Icons.style_outlined,
-                      label: 'Katalog & Hangtag',
+                      label: 'Stock Barang (SKU)',
                     ),
                   if (pos.canAccessMenu(AppMenu.stock))
                     _navItem(
                       context,
                       pos,
                       menu: AppMenu.stock,
-                      icon: Icons.grid_view_rounded,
-                      label: 'Stok & Opname Varian',
+                      icon: Icons.add_box_outlined,
+                      label: 'Penambahan Stock',
                       badge: pos.lowStockVariantCount > 0
                           ? '${pos.lowStockVariantCount}'
                           : null,
                       badgeAlert: true,
+                    ),
+                  if (pos.canAccessMenu(AppMenu.stockOpname))
+                    _navItem(
+                      context,
+                      pos,
+                      menu: AppMenu.stockOpname,
+                      icon: Icons.fact_check_outlined,
+                      label: 'Stock Opname',
+                      badge: pos.stockOpnameAudits
+                              .where((a) => !a.isApproved)
+                              .isNotEmpty
+                          ? '${pos.stockOpnameAudits.where((a) => !a.isApproved).length}'
+                          : null,
                     ),
                 ],
                 if (pos.canAccessMenu(AppMenu.members) ||

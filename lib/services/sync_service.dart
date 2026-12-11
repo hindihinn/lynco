@@ -450,6 +450,18 @@ class SyncService {
       mergedCount++;
     }
 
+    final remoteTransfers = await remote.fetchFloorTransfers(since: since);
+    for (final t in remoteTransfers) {
+      await localDb.saveFloorTransfer(t, isSynced: true);
+      mergedCount++;
+    }
+
+    final remoteOrders = await remote.fetchRestockOrders(since: since);
+    for (final o in remoteOrders) {
+      await localDb.saveRestockOrder(o, isSynced: true);
+      mergedCount++;
+    }
+
     return mergedCount;
   }
 

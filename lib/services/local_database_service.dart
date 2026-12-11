@@ -49,7 +49,7 @@ class SyncQueueItem {
 /// (`is_synced`, `updated_at`, `sync_action`) + `sync_queue` (Outbox) + `sync_meta`.
 class LocalDatabaseService {
   static const String _dbName = 'ly_and_co_pos_offline.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
 
   final bool inMemory;
   final bool disabled;
@@ -151,6 +151,60 @@ class LocalDatabaseService {
       }
       await _createExtendedAuditTables(db);
     }
+    if (oldVersion < 6) {
+      await _createSession2Tables(db);
+    }
+  }
+
+  Future<void> _createSession2Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS floor_transfers (
+        id TEXT PRIMARY KEY,
+        transfer_no TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        product_sku TEXT DEFAULT '',
+        product_name TEXT NOT NULL,
+        variant_id TEXT NOT NULL,
+        variant_label TEXT NOT NULL,
+        from_floor TEXT NOT NULL,
+        to_floor TEXT NOT NULL,
+        qty INTEGER NOT NULL DEFAULT 1,
+        reason TEXT DEFAULT '',
+        user_name TEXT NOT NULL,
+        user_role TEXT NOT NULL DEFAULT 'Kasir',
+        created_at TEXT NOT NULL,
+        is_synced INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        sync_action TEXT NOT NULL DEFAULT 'create'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS restock_orders (
+        id TEXT PRIMARY KEY,
+        po_number TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        product_sku TEXT DEFAULT '',
+        product_name TEXT NOT NULL,
+        variant_id TEXT NOT NULL,
+        variant_label TEXT NOT NULL,
+        target_floor TEXT NOT NULL,
+        supplier_name TEXT NOT NULL,
+        ordered_qty INTEGER NOT NULL DEFAULT 1,
+        received_qty INTEGER NOT NULL DEFAULT 0,
+        unit_cost REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'Dipesan',
+        tracking_no TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        ordered_by TEXT NOT NULL,
+        ordered_at TEXT NOT NULL,
+        expected_date TEXT,
+        received_at TEXT,
+        is_synced INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        sync_action TEXT NOT NULL DEFAULT 'create'
+      )
+    ''');
   }
 
   Future<void> _createExtendedAuditTables(Database db) async {
@@ -222,6 +276,8 @@ class LocalDatabaseService {
         sync_action TEXT NOT NULL DEFAULT 'create'
       )
     ''');
+
+    await _createSession2Tables(db);
   }
 
   Future<void> _createStaffUsersTable(Database db) async {
@@ -659,6 +715,8 @@ class LocalDatabaseService {
       'restock_receipts',
       'defect_returns',
       'stock_opname_audits',
+      'floor_transfers',
+      'restock_orders',
     };
     if (!allowedTables.contains(table)) return;
     await db.update(
@@ -1544,6 +1602,68 @@ class LocalDatabaseService {
     );
   }
 
+  Future<List<FloorTransferRecord>> getFloorTransfers() async {
+    if (!isSupported) return [];
+    final db = await database;
+    final rows = await db.query(
+      'floor_transfers',
+      orderBy: 'created_at DESC',
+      limit: 250,
+    );
+    return rows.map((r) => FloorTransferRecord.fromJson(r)).toList();
+  }
+
+  Future<void> saveFloorTransfer(
+    FloorTransferRecord t, {
+    required bool isSynced,
+    String syncAction = 'create',
+  }) async {
+    if (!isSupported) return;
+    final db = await database;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await db.insert(
+      'floor_transfers',
+      {
+        ...t.toJson(),
+        'is_synced': isSynced ? 1 : 0,
+        'updated_at': nowIso,
+        'sync_action': syncAction,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<RestockOrderRecord>> getRestockOrders() async {
+    if (!isSupported) return [];
+    final db = await database;
+    final rows = await db.query(
+      'restock_orders',
+      orderBy: 'ordered_at DESC',
+      limit: 200,
+    );
+    return rows.map((r) => RestockOrderRecord.fromJson(r)).toList();
+  }
+
+  Future<void> saveRestockOrder(
+    RestockOrderRecord o, {
+    required bool isSynced,
+    String syncAction = 'upsert',
+  }) async {
+    if (!isSupported) return;
+    final db = await database;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await db.insert(
+      'restock_orders',
+      {
+        ...o.toJson(),
+        'is_synced': isSynced ? 1 : 0,
+        'updated_at': nowIso,
+        'sync_action': syncAction,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
   /// Menghitung ukuran file SQLite lokal + rincian jumlah baris & estimasi ukuran per tabel
   Future<DatabaseUsageStats> getLocalDatabaseUsageStats() async {
     const tableLabels = <String, String>{
@@ -1555,6 +1675,8 @@ class LocalDatabaseService {
       'restock_receipts': 'Penerimaan / Restock Supplier',
       'defect_returns': 'Retur Produk Cacat',
       'stock_opname_audits': 'Audit Stock Opname',
+      'floor_transfers': 'Historical Transfer Lantai',
+      'restock_orders': 'Monitoring Pemesanan Restock',
       'members': 'Member VIP',
       'vouchers': 'Promo & Voucher',
       'cash_expenses': 'Buku Kas & Petty Cash',

@@ -14,6 +14,7 @@ import 'login_screen.dart';
 import 'members_screen.dart';
 import 'pos_screen.dart';
 import 'settings_screen.dart';
+import 'stock_opname_screen.dart';
 import 'stock_screen.dart';
 import 'transactions_screen.dart';
 import 'vouchers_screen.dart';
@@ -27,6 +28,7 @@ class MainShell extends StatelessWidget {
       AppMenu.transactions => const TransactionsScreen(),
       AppMenu.catalog => const CatalogScreen(),
       AppMenu.stock => const StockScreen(),
+      AppMenu.stockOpname => const StockOpnameScreen(),
       AppMenu.members => const MembersScreen(),
       AppMenu.vouchers => const VouchersScreen(),
       AppMenu.finance => const FinanceScreen(),
@@ -39,8 +41,9 @@ class MainShell extends StatelessWidget {
     return switch (menu) {
       AppMenu.pos => 'Kasir POS',
       AppMenu.transactions => 'Riwayat & Retur',
-      AppMenu.catalog => 'Katalog & Hangtag',
-      AppMenu.stock => 'Stok Varian',
+      AppMenu.catalog => 'Stock Barang (SKU)',
+      AppMenu.stock => 'Penambahan Stock',
+      AppMenu.stockOpname => 'Stock Opname',
       AppMenu.members => 'Member VIP',
       AppMenu.vouchers => 'Promo & Voucher',
       AppMenu.finance => 'Keuangan',

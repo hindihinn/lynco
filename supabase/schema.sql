@@ -297,6 +297,49 @@ create table if not exists public.stock_opname_audits (
   updated_at timestamptz not null default now()
 );
 
+-- 14. HISTORICAL TRANSFER LANTAI (SESI 2: NAMA PENGGUNA, ITEM, QTY, REASON)
+create table if not exists public.floor_transfers (
+  id uuid primary key default gen_random_uuid(),
+  transfer_no text not null,
+  product_id uuid references public.products(id) on delete set null,
+  product_sku text default '',
+  product_name text not null,
+  variant_id uuid references public.product_variants(id) on delete set null,
+  variant_label text not null,
+  from_floor text not null,
+  to_floor text not null,
+  qty integer not null default 1,
+  reason text default '',
+  user_name text not null,
+  user_role text not null default 'Kasir',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 15. MONITORING PEMESANAN / RESTOCK PO KHUSUS SUPERVISOR & OWNER (SESI 2)
+create table if not exists public.restock_orders (
+  id uuid primary key default gen_random_uuid(),
+  po_number text not null,
+  product_id uuid references public.products(id) on delete set null,
+  product_sku text default '',
+  product_name text not null,
+  variant_id uuid references public.product_variants(id) on delete set null,
+  variant_label text not null,
+  target_floor text not null default 'Lantai 1',
+  supplier_name text not null,
+  ordered_qty integer not null default 1,
+  received_qty integer not null default 0,
+  unit_cost numeric(12,2) not null default 0,
+  status text not null default 'Dipesan',
+  tracking_no text default '',
+  note text default '',
+  ordered_by text not null,
+  ordered_at timestamptz not null default now(),
+  expected_date timestamptz,
+  received_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
 -- ============================================================================
 -- RPC MONITORING KAPASITAS DATABASE POSTGRESQL SUPABASE (REAL-TIME)
 -- Mengembalikan ukuran database aktual (bytes) & rincian ukuran per tabel
@@ -398,6 +441,8 @@ alter table public.staff_users enable row level security;
 alter table public.restock_receipts enable row level security;
 alter table public.defect_returns enable row level security;
 alter table public.stock_opname_audits enable row level security;
+alter table public.floor_transfers enable row level security;
+alter table public.restock_orders enable row level security;
 
 drop policy if exists "Dev full access products" on public.products;
 create policy "Dev full access products" on public.products for all to anon, authenticated using (true) with check (true);
@@ -427,6 +472,10 @@ drop policy if exists "Dev full access defect_returns" on public.defect_returns;
 create policy "Dev full access defect_returns" on public.defect_returns for all to anon, authenticated using (true) with check (true);
 drop policy if exists "Dev full access stock_opname_audits" on public.stock_opname_audits;
 create policy "Dev full access stock_opname_audits" on public.stock_opname_audits for all to anon, authenticated using (true) with check (true);
+drop policy if exists "Dev full access floor_transfers" on public.floor_transfers;
+create policy "Dev full access floor_transfers" on public.floor_transfers for all to anon, authenticated using (true) with check (true);
+drop policy if exists "Dev full access restock_orders" on public.restock_orders;
+create policy "Dev full access restock_orders" on public.restock_orders for all to anon, authenticated using (true) with check (true);
 
 insert into public.staff_users (name, username, role, floor_assignment, password, pin_code, phone, is_active)
 values

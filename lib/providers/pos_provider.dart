@@ -14,8 +14,9 @@ import '../theme/app_theme.dart';
 enum AppMenu {
   pos,
   transactions,
-  catalog,
-  stock,
+  catalog, // Stock Barang (SKU Baru & Katalog)
+  stock, // Penambahan Stock (SKU Existing, Transfer Lantai & Monitoring Restock)
+  stockOpname, // Stock Opname Fisik & Audit Opname
   members,
   vouchers,
   finance,
@@ -73,6 +74,8 @@ class PosProvider extends ChangeNotifier {
   List<RestockReceipt> restockReceipts = [];
   List<DefectReturnRecord> defectReturns = [];
   List<StockOpnameAuditRecord> stockOpnameAudits = [];
+  List<FloorTransferRecord> floorTransfers = [];
+  List<RestockOrderRecord> restockOrders = [];
   PrinterConfig printerConfig = PrinterConfig();
   StaffUser? currentUser;
 
@@ -117,6 +120,17 @@ class PosProvider extends ChangeNotifier {
   bool get canViewDbMonitoring => activePermissions.canViewDbMonitoring;
   bool get canManageStoreSettings => activePermissions.canManageStoreSettings;
 
+  /// Khusus Supervisor/Manager & Owner/Admin (Sesi 2 Item 2 & Item 3)
+  bool get canMonitorRestockOrders =>
+      isCurrentUserAdmin ||
+      isCurrentUserManager ||
+      activePermissions.canManageProducts;
+
+  bool get canExportInventoryExcel =>
+      isCurrentUserAdmin ||
+      isCurrentUserManager ||
+      activePermissions.canManageProducts;
+
   bool canAccessMenu(AppMenu menu) {
     final p = activePermissions;
     return switch (menu) {
@@ -124,6 +138,7 @@ class PosProvider extends ChangeNotifier {
       AppMenu.transactions => p.canPos,
       AppMenu.catalog => p.canViewCatalog || p.canManageProducts,
       AppMenu.stock => p.canCheckStock,
+      AppMenu.stockOpname => p.canCheckStock,
       AppMenu.members => p.canManageMembers,
       AppMenu.vouchers => p.canManageVouchers,
       AppMenu.finance => p.canDailyClosing || p.canViewProfitLoss,
@@ -420,6 +435,8 @@ class PosProvider extends ChangeNotifier {
     restockReceipts = await localDb.getRestockReceipts();
     defectReturns = await localDb.getDefectReturns();
     stockOpnameAudits = await localDb.getStockOpnameAudits();
+    floorTransfers = await localDb.getFloorTransfers();
+    restockOrders = await localDb.getRestockOrders();
     staffUsers = await localDb.getStaffUsers();
     if (staffUsers.isEmpty) {
       final seededUsers = _remote.seedStaffUsers();
@@ -2164,6 +2181,45 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
       },
     );
 
+    final now = DateTime.now();
+    final cleanReason = note.trim().isEmpty
+        ? 'Pemindahan display $fromFloor ke $toFloor'
+        : note.trim();
+
+    final dateTag = DateFormat('yyMMdd').format(now);
+    final seq = (floorTransfers.length + 1).toString().padLeft(2, '0');
+    final transferRecord = FloorTransferRecord(
+      id: _uuid.v4(),
+      transferNo: 'TRF-LYCO-$dateTag-$seq',
+      productId: product.id,
+      productSku: product.sku,
+      productName: product.name,
+      variantId: variant.id,
+      variantLabel: variant.label,
+      fromFloor: fromFloor,
+      toFloor: toFloor,
+      qty: qty,
+      reason: cleanReason,
+      userName: activeCashier,
+      userRole: currentRole,
+      createdAt: now,
+    );
+    floorTransfers.insert(0, transferRecord);
+    await localDb.saveFloorTransfer(
+      transferRecord,
+      isSynced: false,
+      syncAction: 'create',
+    );
+    await localDb.enqueueSync(
+      entityTable: 'floor_transfers',
+      entityId: transferRecord.id,
+      action: 'create',
+      payload: {
+        ...transferRecord.toJson(),
+        'updated_at': now.toUtc().toIso8601String(),
+      },
+    );
+
     final outMut = StockMutation(
       id: _uuid.v4(),
       productName: product.name,
@@ -2173,9 +2229,9 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
       qtyChange: -qty,
       stockBefore: beforeFrom,
       stockAfter: variant.stockForFloor(fromFloor),
-      note: 'Transfer ke $toFloor${note.isNotEmpty ? ' ($note)' : ''}',
+      note: 'Transfer ke $toFloor ($cleanReason)',
       actorName: activeCashier,
-      createdAt: DateTime.now(),
+      createdAt: now,
     );
     final inMut = StockMutation(
       id: _uuid.v4(),
@@ -2186,9 +2242,9 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
       qtyChange: qty,
       stockBefore: beforeTo,
       stockAfter: variant.stockForFloor(toFloor),
-      note: 'Dari $fromFloor${note.isNotEmpty ? ' ($note)' : ''}',
+      note: 'Dari $fromFloor ($cleanReason)',
       actorName: activeCashier,
-      createdAt: DateTime.now(),
+      createdAt: now,
     );
 
     mutations.insertAll(0, [inMut, outMut]);
@@ -2209,6 +2265,233 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
       );
     }
 
+    notifyListeners();
+    unawaited(syncService.notifyLocalMutation());
+    return null;
+  }
+
+  /// Rekomendasi Restock otomatis dari relasional stok saat ini (untuk Monitoring Sup–Owner)
+  List<
+      ({
+        Product product,
+        ProductVariant variant,
+        int totalStock,
+        int openOrderQty,
+        int suggestedOrderQty,
+      })> get lowStockRestockSuggestions {
+    final openByVariant = <String, int>{};
+    for (final o in restockOrders) {
+      if (o.isOpen) {
+        openByVariant[o.variantId] =
+            (openByVariant[o.variantId] ?? 0) + o.orderedQty;
+      }
+    }
+    final list = <({
+      Product product,
+      ProductVariant variant,
+      int totalStock,
+      int openOrderQty,
+      int suggestedOrderQty,
+    })>[];
+    for (final p in products) {
+      for (final v in p.variants) {
+        final tot = v.totalStock;
+        if (tot <= 4 || v.stockFloor1 <= 1 || v.stockFloor2 <= 1) {
+          final openQty = openByVariant[v.id] ?? 0;
+          final targetTotal = 8;
+          final suggest = (targetTotal - tot - openQty).clamp(2, 24);
+          list.add((
+            product: p,
+            variant: v,
+            totalStock: tot,
+            openOrderQty: openQty,
+            suggestedOrderQty: suggest,
+          ));
+        }
+      }
+    }
+    list.sort((a, b) => a.totalStock.compareTo(b.totalStock));
+    return list;
+  }
+
+  /// Membuat Pemesanan Restock / PO baru (Khusus Supervisor/Manager & Owner/Admin)
+  Future<String?> createRestockOrder({
+    required Product product,
+    required ProductVariant variant,
+    required String targetFloor,
+    required String supplierName,
+    required int orderedQty,
+    double? unitCost,
+    DateTime? expectedDate,
+    String trackingNo = '',
+    String note = '',
+  }) async {
+    if (!canMonitorRestockOrders) {
+      return 'Hanya Supervisor/Manager atau Owner/Admin yang dapat membuat pemesanan restock.';
+    }
+    if (supplierName.trim().isEmpty) return 'Nama supplier wajib diisi.';
+    if (orderedQty <= 0) return 'Jumlah pesanan minimal 1 pcs.';
+
+    final now = DateTime.now();
+    final dateTag = DateFormat('yyMMdd').format(now);
+    final seq = (restockOrders.length + 1).toString().padLeft(2, '0');
+    final order = RestockOrderRecord(
+      id: _uuid.v4(),
+      poNumber: 'PO-LYCO-$dateTag-$seq',
+      productId: product.id,
+      productSku: product.sku,
+      productName: product.name,
+      variantId: variant.id,
+      variantLabel: variant.label,
+      targetFloor: targetFloor,
+      supplierName: supplierName.trim(),
+      orderedQty: orderedQty,
+      receivedQty: 0,
+      unitCost: unitCost ?? product.costPrice,
+      status: 'Dipesan',
+      trackingNo: trackingNo.trim(),
+      note: note.trim(),
+      orderedBy: activeCashier,
+      orderedAt: now,
+      expectedDate: expectedDate,
+    );
+
+    restockOrders.insert(0, order);
+    await localDb.saveRestockOrder(order, isSynced: false, syncAction: 'create');
+    await localDb.enqueueSync(
+      entityTable: 'restock_orders',
+      entityId: order.id,
+      action: 'create',
+      payload: {
+        ...order.toJson(),
+        'updated_at': now.toUtc().toIso8601String(),
+      },
+    );
+    notifyListeners();
+    unawaited(syncService.notifyLocalMutation());
+    return null;
+  }
+
+  /// Update status Monitoring Pemesanan Restock (Dipesan -> Diproses Supplier -> Dikirim -> Diterima)
+  /// Saat berstatus 'Diterima', otomatis menambah stok varian relasional + mencatat RestockReceipt & Mutasi!
+  Future<String?> updateRestockOrderStatus({
+    required String orderId,
+    required String newStatus,
+    int? receivedQty,
+    String? trackingNo,
+    String? note,
+  }) async {
+    if (!canMonitorRestockOrders) {
+      return 'Hanya Supervisor/Manager atau Owner/Admin yang dapat memperbarui status pemesanan restock.';
+    }
+    final idx = restockOrders.indexWhere((o) => o.id == orderId);
+    if (idx < 0) return 'Data pemesanan restock tidak ditemukan.';
+    final rec = restockOrders[idx];
+    final wasCompleted = rec.isCompleted;
+    final now = DateTime.now();
+
+    if (trackingNo != null && trackingNo.trim().isNotEmpty) {
+      rec.trackingNo = trackingNo.trim();
+    }
+    if (note != null && note.trim().isNotEmpty) {
+      rec.note = note.trim();
+    }
+    rec.status = newStatus;
+
+    if (newStatus == 'Diterima' && !wasCompleted) {
+      final qtyIn = (receivedQty != null && receivedQty > 0)
+          ? receivedQty
+          : rec.orderedQty;
+      rec.receivedQty = qtyIn;
+      rec.receivedAt = now;
+
+      final prod = products.where((p) => p.id == rec.productId).firstOrNull;
+      final variant =
+          prod?.variants.where((v) => v.id == rec.variantId).firstOrNull;
+      if (prod != null && variant != null) {
+        final before = variant.stockForFloor(rec.targetFloor);
+        if (rec.targetFloor == 'Lantai 1') {
+          variant.stockFloor1 += qtyIn;
+        } else {
+          variant.stockFloor2 += qtyIn;
+        }
+        final after = variant.stockForFloor(rec.targetFloor);
+
+        await localDb.saveVariant(variant, isSynced: false, syncAction: 'update');
+        await localDb.enqueueSync(
+          entityTable: 'product_variants',
+          entityId: variant.id,
+          action: 'update',
+          payload: {
+            ...variant.toJson(),
+            'updated_at': now.toUtc().toIso8601String(),
+          },
+        );
+
+        final mut = StockMutation(
+          id: _uuid.v4(),
+          productName: prod.name,
+          variantLabel: variant.label,
+          floor: rec.targetFloor,
+          mutationType: 'Stok Masuk',
+          qtyChange: qtyIn,
+          stockBefore: before,
+          stockAfter: after,
+          note:
+              'Penerimaan ${rec.poNumber} • Supplier: ${rec.supplierName}${rec.trackingNo.isNotEmpty ? ' • Resi: ${rec.trackingNo}' : ''}',
+          actorName: activeCashier,
+          createdAt: now,
+        );
+        mutations.insert(0, mut);
+        await localDb.saveStockMutation(
+          mut,
+          productId: prod.id,
+          variantId: variant.id,
+          isSynced: false,
+          syncAction: 'create',
+        );
+        await localDb.enqueueSync(
+          entityTable: 'stock_mutations',
+          entityId: mut.id,
+          action: 'create',
+          payload: _mutationPayload(mut, productId: prod.id, variantId: variant.id),
+        );
+
+        final receipt = RestockReceipt(
+          id: _uuid.v4(),
+          receiptDate: now,
+          supplierName: rec.supplierName,
+          trackingNo: rec.trackingNo.isNotEmpty ? rec.trackingNo : rec.poNumber,
+          productId: prod.id,
+          productName: prod.name,
+          floor: rec.targetFloor,
+          totalQty: qtyIn,
+          note: 'Diterima dari ${rec.poNumber}${rec.note.isNotEmpty ? ' • ${rec.note}' : ''}',
+          actorName: activeCashier,
+          createdAt: now,
+        );
+        restockReceipts.insert(0, receipt);
+        await localDb.saveRestockReceipt(receipt,
+            isSynced: false, syncAction: 'create');
+        await localDb.enqueueSync(
+          entityTable: 'restock_receipts',
+          entityId: receipt.id,
+          action: 'create',
+          payload: receipt.toJson(),
+        );
+      }
+    }
+
+    await localDb.saveRestockOrder(rec, isSynced: false, syncAction: 'update');
+    await localDb.enqueueSync(
+      entityTable: 'restock_orders',
+      entityId: rec.id,
+      action: 'update',
+      payload: {
+        ...rec.toJson(),
+        'updated_at': now.toUtc().toIso8601String(),
+      },
+    );
     notifyListeners();
     unawaited(syncService.notifyLocalMutation());
     return null;

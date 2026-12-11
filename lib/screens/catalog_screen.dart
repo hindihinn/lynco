@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/pos_provider.dart';
 import '../services/printer_service.dart';
+import '../services/report_export_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_product_modal.dart';
 import '../widgets/date_period_filter_bar.dart';
@@ -19,15 +20,53 @@ class CatalogScreen extends StatefulWidget {
 }
 
 class _CatalogScreenState extends State<CatalogScreen> {
-  int activeTab = 0; // 0 = Daftar Produk, 1 = History Produk Masuk & Penambahan
-  String incomingFilter = 'Semua Masuk';
+  int activeTab = 0; // 0 = Daftar Stock Barang (SKU Baru), 1 = History Barang Masuk
+  String incomingFilter = 'Produk Baru';
   DatePeriodSelection incomingPeriod = const DatePeriodSelection();
+  final TextEditingController catalogSearchCtrl = TextEditingController();
+  CatalogSearchMode catalogSearchMode = CatalogSearchMode.all;
+  String catalogCategoryFilter = 'Semua';
+  String catalogDiscountFilter = 'Semua'; // Semua, Diskon, Normal
+  bool isExportingExcel = false;
   final TextEditingController historySearchCtrl = TextEditingController();
 
   @override
   void dispose() {
+    catalogSearchCtrl.dispose();
     historySearchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _exportInventoryExcel(PosProvider pos) async {
+    if (isExportingExcel) return;
+    setState(() => isExportingExcel = true);
+    try {
+      final path = await ReportExportService.exportInventoryExcelFile(
+        settings: pos.settings,
+        exportedBy: pos.activeCashier,
+        exportedRole: pos.currentRole,
+        products: pos.products,
+        restockReceipts: pos.restockReceipts,
+        restockOrders: pos.restockOrders,
+        floorTransfers: pos.floorTransfers,
+        stockOpnameAudits: pos.stockOpnameAudits,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Excel Inventory relasional tersimpan: $path'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal ekspor Excel Inventory: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => isExportingExcel = false);
+    }
   }
 
   void _showHangtagDialog(
@@ -350,8 +389,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
                   if (newPrice <= 0) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                          content: Text('Harga awal harus > Rp 0.')),
+                      const SnackBar(content: Text('Harga awal harus > Rp 0.')),
                     );
                     return;
                   }
@@ -425,6 +463,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final width = MediaQuery.of(context).size.width;
     final isMobile = width < 760;
 
+    final filteredProducts = pos.products.where((p) {
+      if (catalogCategoryFilter != 'Semua' &&
+          p.category != catalogCategoryFilter) {
+        return false;
+      }
+      if (catalogDiscountFilter == 'Diskon' && !p.hasDiscount) return false;
+      if (catalogDiscountFilter == 'Normal' && p.hasDiscount) return false;
+      return catalogSearchMode.matches(p, catalogSearchCtrl.text);
+    }).toList();
+
     return ListView(
       padding: EdgeInsets.all(isMobile ? 14 : 20),
       children: [
@@ -438,14 +486,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Katalog Master & Hangtag',
+                  'Stock Barang (SKU Baru & Katalog)',
                   style: GoogleFonts.cormorantGaramond(
-                    fontSize: isMobile ? 25 : 28,
+                    fontSize: isMobile ? 24 : 28,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const Text(
-                  'Kelola SKU, foto katalog, HPP, Margin %, dan label hangtag butik.',
+                  'Tambah produk dengan SKU baru, kelola harga/diskon hangtag & cari berdasarkan nama atau kode SKU.',
                   style:
                       TextStyle(fontSize: 12.5, color: LyColors.espressoMuted),
                 ),
@@ -455,14 +503,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (pos.canCheckAndUpdateStock)
+                if (pos.canExportInventoryExcel)
                   OutlinedButton.icon(
-                    onPressed: () => showDialog(
-                      context: context,
-                      builder: (_) => const StockMatrixModal(),
+                    onPressed: isExportingExcel
+                        ? null
+                        : () => _exportInventoryExcel(pos),
+                    icon: const Icon(Icons.table_view_outlined, size: 17),
+                    label: Text(
+                      isExportingExcel ? 'Mengekspor...' : 'Excel Inventory',
                     ),
-                    icon: const Icon(Icons.grid_view_rounded, size: 17),
-                    label: const Text('+ Stok Varian'),
                   ),
                 if (pos.canManageProducts)
                   ElevatedButton.icon(
@@ -471,7 +520,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       builder: (_) => const AddProductModal(),
                     ),
                     icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Tambah Produk'),
+                    label: const Text('+ Barang SKU Baru'),
                   ),
               ],
             ),
@@ -479,7 +528,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         ),
         const SizedBox(height: 14),
 
-        // 2-Tab Switcher: Daftar Produk vs History Produk Masuk & Penambahan
+        // 2-Tab Switcher: Stock Barang (SKU Baru) vs History Barang Masuk
         Container(
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
@@ -493,26 +542,166 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 index: 0,
                 icon: Icons.style_outlined,
                 label: isMobile
-                    ? 'Katalog (${pos.products.length})'
-                    : 'Daftar Produk (${pos.products.length})',
+                    ? 'Stock Barang (${pos.products.length})'
+                    : 'Daftar Stock Barang & Katalog (${pos.products.length})',
               ),
               _catalogTabPill(
                 index: 1,
                 icon: Icons.history_rounded,
                 label: isMobile
                     ? 'History Masuk (${pos.incomingProductHistory.length})'
-                    : 'History Produk & Stok Masuk (${pos.incomingProductHistory.length})',
+                    : 'History Barang Baru & Masuk (${pos.incomingProductHistory.length})',
               ),
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+
+        if (activeTab == 0) ...[
+          // Opsi Pencarian Katalog (Nama: Depan / Tengah / Akhir & Kode SKU) + Filter
+          Card(
+            child: Padding(
+              padding: EdgeInsets.all(isMobile ? 12 : 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    key: const Key('catalog-search-field'),
+                    controller: catalogSearchCtrl,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: switch (catalogSearchMode) {
+                        CatalogSearchMode.prefix =>
+                          'Cari nama produk diawali... (misal: Aurelia)',
+                        CatalogSearchMode.middle =>
+                          'Cari kata di tengah nama... (misal: Pleated)',
+                        CatalogSearchMode.suffix =>
+                          'Cari nama produk diakhiri... (misal: Dress)',
+                        CatalogSearchMode.sku =>
+                          'Cari Kode SKU / Stock Code... (misal: LY-DRS-001)',
+                        CatalogSearchMode.all =>
+                          'Cari nama produk (depan/tengah/akhir) atau kode SKU...',
+                      },
+                      prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                      suffixIcon: catalogSearchCtrl.text.isNotEmpty
+                          ? IconButton(
+                              onPressed: () {
+                                catalogSearchCtrl.clear();
+                                setState(() {});
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 17),
+                            )
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  const Text(
+                    'Mode Pencarian:',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: LyColors.espressoMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: CatalogSearchMode.values.map((m) {
+                      return ChoiceChip(
+                        label: Text(m.label,
+                            style: const TextStyle(fontSize: 11.5)),
+                        selected: catalogSearchMode == m,
+                        onSelected: (_) =>
+                            setState(() => catalogSearchMode = m),
+                      );
+                    }).toList(),
+                  ),
+                  const Divider(height: 16),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ...['Semua', 'Fashion', 'Bags', 'Shoes'].map((cat) {
+                        return ChoiceChip(
+                          label: Text(cat,
+                              style: const TextStyle(fontSize: 11.5)),
+                          selected: catalogCategoryFilter == cat,
+                          onSelected: (_) =>
+                              setState(() => catalogCategoryFilter = cat),
+                        );
+                      }),
+                      const SizedBox(width: 6),
+                      ...['Semua', 'Diskon', 'Normal'].map((df) {
+                        return FilterChip(
+                          label: Text(
+                            df == 'Semua'
+                                ? 'Semua Harga'
+                                : (df == 'Diskon'
+                                    ? 'Sedang Diskon'
+                                    : 'Harga Normal'),
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          selected: catalogDiscountFilter == df,
+                          onSelected: (_) =>
+                              setState(() => catalogDiscountFilter = df),
+                        );
+                      }),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Menampilkan ${filteredProducts.length} dari ${pos.products.length} SKU (${catalogSearchMode.label})',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: LyColors.champagneBrass,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
 
         if (activeTab == 1)
           _buildIncomingHistoryView(pos, isMobile)
+        else if (filteredProducts.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                children: [
+                  const Icon(Icons.search_off_rounded,
+                      size: 36, color: LyColors.champagneBrass),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Tidak ada produk yang cocok dengan pencarian / filter katalog.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: LyColors.espressoMuted),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: () {
+                      catalogSearchCtrl.clear();
+                      setState(() {
+                        catalogSearchMode = CatalogSearchMode.all;
+                        catalogCategoryFilter = 'Semua';
+                        catalogDiscountFilter = 'Semua';
+                      });
+                    },
+                    child: const Text('Reset Pencarian & Filter'),
+                  ),
+                ],
+              ),
+            ),
+          )
         // Mobile & Tablet Portrait: Luxury Card View
         else if (isMobile)
-          ...pos.products.map((p) {
+          ...filteredProducts.map((p) {
             final f1 = p.totalStockForFloor('Lantai 1');
             final f2 = p.totalStockForFloor('Lantai 2');
             return Card(
@@ -714,7 +903,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   const DataColumn(label: Text('Total Stok')),
                   const DataColumn(label: Text('Aksi')),
                 ],
-                rows: pos.products.map((p) {
+                rows: filteredProducts.map((p) {
                   return DataRow(
                     cells: [
                       DataCell(Text(p.sku,
@@ -796,8 +985,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
                             ),
                           ),
                         ),
-                      DataCell(
-                          Text('${p.totalStock} pcs (${p.variants.length} var)')),
+                      DataCell(Text(
+                          '${p.totalStock} pcs (${p.variants.length} var)')),
                       DataCell(
                         Row(
                           mainAxisSize: MainAxisSize.min,
@@ -1037,12 +1226,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     itemBuilder: (_, idx) {
                       final m = filtered[idx];
                       final isNew = m.mutationType == 'Produk Baru';
-                      final bg = isNew
-                          ? LyColors.espresso
-                          : LyColors.statusGreenBg;
-                      final fg = isNew
-                          ? LyColors.brassGlow
-                          : LyColors.statusGreen;
+                      final bg =
+                          isNew ? LyColors.espresso : LyColors.statusGreenBg;
+                      final fg =
+                          isNew ? LyColors.brassGlow : LyColors.statusGreen;
                       return Padding(
                         padding: const EdgeInsets.symmetric(
                             vertical: 10, horizontal: 4),

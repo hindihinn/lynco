@@ -411,7 +411,8 @@ class TransactionRecord {
   double get totalCost => items.fold(0, (s, i) => s + i.lineCost);
   bool get isSplitPayment => paymentSplits.length >= 2;
 
-  /// Memecah pembayaran menjadi per metode bayar (mendukung Split Payment secara akurat)
+  /// Memecah pembayaran menjadi per metode bayar (mendukung Split Payment secara akurat,
+  /// termasuk mengurangi porsi Tunai dengan kembalian bila uang tunai lebih dari sisa tagihan)
   Map<String, double> get paymentBreakdown {
     if (paymentSplits.isNotEmpty) {
       final map = <String, double>{};
@@ -420,6 +421,18 @@ class TransactionRecord {
             ? 'Kartu EDC'
             : sp.method;
         map[key] = (map[key] ?? 0) + sp.amount;
+      }
+      if (changeAmount > 0) {
+        if (map.containsKey('Tunai')) {
+          map['Tunai'] =
+              (map['Tunai']! - changeAmount).clamp(0.0, double.infinity);
+        } else {
+          final sum = map.values.fold<double>(0, (s, v) => s + v);
+          if (sum > totalAmount && sum > 0) {
+            final scale = totalAmount / sum;
+            map.updateAll((_, v) => v * scale);
+          }
+        }
       }
       return map;
     }

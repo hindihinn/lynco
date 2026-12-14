@@ -1386,8 +1386,8 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
     return 'INV-$y$m$d-$seq';
   }
 
-  String _generateUniqueInvoiceNo() {
-    final now = DateTime.now();
+  String _generateUniqueInvoiceNo([DateTime? at]) {
+    final now = at ?? DateTime.now();
     final yy = (now.year % 100).toString().padLeft(2, '0');
     final m = now.month.toString().padLeft(2, '0');
     final d = now.day.toString().padLeft(2, '0');
@@ -1558,6 +1558,7 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
     required String paymentMethod,
     required double cashReceived,
     List<PaymentSplit>? paymentSplits,
+    DateTime? createdAt,
   }) async {
     if (cart.isEmpty) {
       throw StateError('Keranjang masih kosong.');
@@ -1582,15 +1583,9 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
       }
       finalMethodLabel =
           'Split (${splits.map((e) => e.method).toSet().join(' + ')})';
-      final cashSplit = splits
-          .where((e) => e.method == 'Tunai')
-          .fold<double>(0, (s, e) => s + e.amount);
-      effectiveCashReceived = cashReceived > 0 ? cashReceived : cashSplit;
-      if (cashSplit > 0 && effectiveCashReceived > cashSplit) {
-        change = (effectiveCashReceived - cashSplit).clamp(0, double.infinity);
-      } else if (splitTotal > total) {
-        change = (splitTotal - total).clamp(0, double.infinity);
-      }
+      effectiveCashReceived = splitTotal;
+      change = (splitTotal - total).clamp(0, double.infinity).toDouble();
+      if (change < 1) change = 0.0;
     } else {
       if (paymentMethod == 'Tunai' && cashReceived < total) {
         throw StateError(
@@ -1604,7 +1599,8 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
     }
 
     final floorUsed = activeFloor == 'Semua' ? 'Lantai 1' : activeFloor;
-    final invNo = _generateUniqueInvoiceNo();
+    final txTime = createdAt ?? DateTime.now();
+    final invNo = _generateUniqueInvoiceNo(txTime);
 
     final grossSubtotalVal = cartGrossSubtotal;
     final productDiscVal = cartProductDiscount;
@@ -1653,7 +1649,7 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
       cashReceived: effectiveCashReceived,
       changeAmount: change,
       status: 'Selesai',
-      createdAt: DateTime.now(),
+      createdAt: txTime,
       items: txItems,
     );
 
@@ -1689,7 +1685,7 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
         stockAfter: after,
         note: 'Transaksi #$invNo',
         actorName: activeCashier,
-        createdAt: DateTime.now(),
+        createdAt: txTime,
       );
       mutations.insert(0, mut);
       await localDb.saveStockMutation(
@@ -1918,7 +1914,7 @@ Catatan: ${closingNotes.isEmpty ? '-' : closingNotes}
         totalQty: totalAdded,
         note: note.trim(),
         actorName: activeCashier,
-        createdAt: DateTime.now(),
+        createdAt: when,
       );
       restockReceipts.insert(0, receipt);
       await localDb.saveRestockReceipt(receipt,

@@ -49,6 +49,8 @@ class SyncService {
 
   bool _isSyncing = false;
   bool _disposed = false;
+  bool _followUpPushRequested = false;
+  Future<void>? _activeSyncFuture;
   StreamSubscription<bool>? _connSub;
 
   SyncService({
@@ -94,13 +96,27 @@ class SyncService {
     if (_disposed) return;
     _notify();
 
-    if (connectivity.isOnline && remote.isLive && !_isSyncing) {
-      await pushPendingQueue();
+    if (connectivity.isOnline && remote.isLive) {
+      if (_isSyncing) {
+        _followUpPushRequested = true;
+      } else {
+        await pushPendingQueue();
+      }
     }
   }
 
   /// Menjalankan siklus sinkronisasi penuh: Push FIFO -> Smart Delta Pull
   Future<SyncResult> syncNow({bool forcePull = false}) async {
+    if (_isSyncing && _activeSyncFuture != null) {
+      await _activeSyncFuture;
+      if (_disposed) return SyncResult(remainingPending: pendingCount);
+      if (!forcePull) {
+        pendingCount = await localDb.getPendingQueueCount();
+        if (pendingCount == 0 && status != SyncStatus.error) {
+          return SyncResult(remainingPending: 0, skippedPullUpToDate: true);
+        }
+      }
+    }
     if (_isSyncing) {
       return SyncResult(remainingPending: pendingCount);
     }
@@ -123,7 +139,10 @@ class SyncService {
       return SyncResult(remainingPending: pendingCount);
     }
 
+    final completer = Completer<void>();
+    _activeSyncFuture = completer.future;
     _isSyncing = true;
+    _followUpPushRequested = false;
     status = SyncStatus.syncing;
     lastError = null;
     _notify();
@@ -133,7 +152,7 @@ class SyncService {
     bool skippedPull = false;
 
     try {
-      // PHASE 1: PUSH FIFO OUTBOX QUEUE
+      // PHASE 1: PUSH FIFO OUTBOX QUEUE (loop hingga seluruh antrean tuntas)
       pushed = await _pushQueueInternal();
 
       // PHASE 2: SMART DELTA PULL
@@ -180,14 +199,30 @@ class SyncService {
       );
     } finally {
       _isSyncing = false;
+      _activeSyncFuture = null;
+      if (!completer.isCompleted) completer.complete();
       _notify();
+      if (_followUpPushRequested &&
+          connectivity.isOnline &&
+          remote.isLive &&
+          !_disposed) {
+        _followUpPushRequested = false;
+        unawaited(pushPendingQueue());
+      }
     }
   }
 
   /// Hanya menjalankan Push Outbox Queue (mis. langsung setelah transaksi online)
   Future<int> pushPendingQueue() async {
-    if (_isSyncing || !connectivity.isOnline || !remote.isLive) return 0;
+    if (_disposed || !connectivity.isOnline || !remote.isLive) return 0;
+    if (_isSyncing) {
+      _followUpPushRequested = true;
+      return 0;
+    }
+    final completer = Completer<void>();
+    _activeSyncFuture = completer.future;
     _isSyncing = true;
+    _followUpPushRequested = false;
     status = SyncStatus.syncing;
     lastError = null;
     _notify();
@@ -204,58 +239,72 @@ class SyncService {
       return 0;
     } finally {
       _isSyncing = false;
+      _activeSyncFuture = null;
+      if (!completer.isCompleted) completer.complete();
       _notify();
+      if (_followUpPushRequested &&
+          connectivity.isOnline &&
+          remote.isLive &&
+          !_disposed) {
+        _followUpPushRequested = false;
+        unawaited(pushPendingQueue());
+      }
     }
   }
 
   Future<int> _pushQueueInternal() async {
-    final queue = await localDb.getPendingQueue();
     int pushed = 0;
 
-    for (final item in queue) {
-      bool success = false;
-      String? lastErr;
+    while (!_disposed && connectivity.isOnline && remote.isLive) {
+      final queue = await localDb.getPendingQueue();
+      if (queue.isEmpty) break;
 
-      // Retry ringan (maks 2 percobaan ulang) + self-healing FK (PostgreSQL 23503)
-      bool fkHealed = false;
-      for (int attempt = 0; attempt < 3; attempt++) {
-        try {
-          final uploadedImageUrl = await remote.pushQueueItem(item);
-          if (uploadedImageUrl != null && item.entityTable == 'products') {
-            await localDb.updateProductImageUrl(
-                item.entityId, uploadedImageUrl);
-          } else if (uploadedImageUrl != null &&
-              item.entityTable == 'store_settings') {
-            await localDb.updateStoreLogoUrl(uploadedImageUrl);
-          }
-          await localDb.markEntitySynced(item.entityTable, item.entityId);
-          await localDb.removeQueueItem(item.id);
-          pushed++;
-          success = true;
-          break;
-        } catch (e) {
-          lastErr = e.toString();
-          final isFkViolation = lastErr.contains('23503') ||
-              lastErr.toLowerCase().contains('foreign key constraint');
-          if (isFkViolation && !fkHealed) {
-            fkHealed = true;
-            final healed = await _healMissingParentsForQueueItem(item);
-            if (healed) {
-              // Langsung coba ulang push item setelah parent selesai di-upsert ke Supabase
-              continue;
+      for (final item in queue) {
+        if (_disposed || !connectivity.isOnline) break;
+        bool success = false;
+        String? lastErr;
+
+        // Retry ringan (maks 2 percobaan ulang) + self-healing FK (PostgreSQL 23503)
+        bool fkHealed = false;
+        for (int attempt = 0; attempt < 3; attempt++) {
+          try {
+            final uploadedImageUrl = await remote.pushQueueItem(item);
+            if (uploadedImageUrl != null && item.entityTable == 'products') {
+              await localDb.updateProductImageUrl(
+                  item.entityId, uploadedImageUrl);
+            } else if (uploadedImageUrl != null &&
+                item.entityTable == 'store_settings') {
+              await localDb.updateStoreLogoUrl(uploadedImageUrl);
+            }
+            await localDb.markEntitySynced(item.entityTable, item.entityId);
+            await localDb.removeQueueItem(item.id);
+            pushed++;
+            success = true;
+            break;
+          } catch (e) {
+            lastErr = e.toString();
+            final isFkViolation = lastErr.contains('23503') ||
+                lastErr.toLowerCase().contains('foreign key constraint');
+            if (isFkViolation && !fkHealed) {
+              fkHealed = true;
+              final healed = await _healMissingParentsForQueueItem(item);
+              if (healed) {
+                // Langsung coba ulang push item setelah parent selesai di-upsert ke Supabase
+                continue;
+              }
+            }
+            if (attempt < 2) {
+              await Future.delayed(Duration(milliseconds: 250 * (attempt + 1)));
             }
           }
-          if (attempt < 2) {
-            await Future.delayed(Duration(milliseconds: 250 * (attempt + 1)));
-          }
         }
-      }
 
-      if (!success) {
-        await localDb.recordQueueFailure(
-            item.id, lastErr ?? 'Gagal push ke Supabase');
-        // Hentikan batch agar urutan FIFO tetap terjaga (mis. produk sebelum transaksi)
-        throw Exception(lastErr ?? 'Gagal mengirim antrean sinkronisasi');
+        if (!success) {
+          await localDb.recordQueueFailure(
+              item.id, lastErr ?? 'Gagal push ke Supabase');
+          // Hentikan batch agar urutan FIFO tetap terjaga (mis. produk sebelum transaksi)
+          throw Exception(lastErr ?? 'Gagal mengirim antrean sinkronisasi');
+        }
       }
     }
 

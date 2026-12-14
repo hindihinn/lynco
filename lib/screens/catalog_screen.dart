@@ -635,7 +635,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       }),
                       const SizedBox(width: 6),
                       ...['Semua', 'Diskon', 'Normal'].map((df) {
-                        return FilterChip(
+                        return ChoiceChip(
                           label: Text(
                             df == 'Semua'
                                 ? 'Semua Harga'

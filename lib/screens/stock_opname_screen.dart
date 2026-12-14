@@ -728,7 +728,7 @@ class _StockOpnameScreenState extends State<StockOpnameScreen> {
                         )),
                     const SizedBox(width: 6),
                     ...['Semua', 'Menunggu Audit', 'Disetujui']
-                        .map((st) => FilterChip(
+                        .map((st) => ChoiceChip(
                               label: Text(
                                 st == 'Semua' ? 'Semua Status' : st,
                                 style: const TextStyle(fontSize: 11),

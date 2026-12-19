@@ -848,7 +848,7 @@ class LocalDatabaseService {
     if (!isSupported) return [];
     final db = await database;
     final txRows =
-        await db.query('transactions', orderBy: 'created_at DESC', limit: 250);
+        await db.query('transactions', orderBy: 'created_at DESC', limit: 5000);
     final itemRows = await db.query('transaction_items');
 
     final itemsByTx = <String, List<TransactionItemRecord>>{};
@@ -917,7 +917,7 @@ class LocalDatabaseService {
     if (!isSupported) return [];
     final db = await database;
     final rows = await db.query('stock_mutations',
-        orderBy: 'created_at DESC', limit: 200);
+        orderBy: 'created_at DESC', limit: 5000);
     return rows
         .map((r) => StockMutation(
               id: r['id'].toString(),
@@ -959,7 +959,7 @@ class LocalDatabaseService {
     if (!isSupported) return [];
     final db = await database;
     final rows =
-        await db.query('daily_closings', orderBy: 'created_at DESC', limit: 60);
+        await db.query('daily_closings', orderBy: 'created_at DESC', limit: 365);
     return rows.map((r) {
       final rawDenom =
           jsonDecode(r['denominations_json']?.toString() ?? '{}') as Map;
@@ -1507,7 +1507,7 @@ class LocalDatabaseService {
     if (!isSupported) return [];
     final db = await database;
     final rows = await db.query('restock_receipts',
-        orderBy: 'created_at DESC', limit: 200);
+        orderBy: 'created_at DESC', limit: 1000);
     return rows.map((r) => RestockReceipt.fromJson(r)).toList();
   }
 
@@ -1535,7 +1535,7 @@ class LocalDatabaseService {
     if (!isSupported) return [];
     final db = await database;
     final rows = await db.query('defect_returns',
-        orderBy: 'reported_at DESC', limit: 200);
+        orderBy: 'reported_at DESC', limit: 500);
     return rows.map((r) => DefectReturnRecord.fromJson(r)).toList();
   }
 
@@ -1565,7 +1565,7 @@ class LocalDatabaseService {
     final rows = await db.query(
       'stock_opname_audits',
       orderBy: 'conducted_at DESC',
-      limit: 150,
+      limit: 500,
     );
     return rows.map((r) {
       List<dynamic> parsedItems = const [];
@@ -1608,7 +1608,7 @@ class LocalDatabaseService {
     final rows = await db.query(
       'floor_transfers',
       orderBy: 'created_at DESC',
-      limit: 250,
+      limit: 1000,
     );
     return rows.map((r) => FloorTransferRecord.fromJson(r)).toList();
   }
@@ -1639,7 +1639,7 @@ class LocalDatabaseService {
     final rows = await db.query(
       'restock_orders',
       orderBy: 'ordered_at DESC',
-      limit: 200,
+      limit: 500,
     );
     return rows.map((r) => RestockOrderRecord.fromJson(r)).toList();
   }

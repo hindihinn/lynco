@@ -20,12 +20,16 @@ class StorageStats {
 class SupabaseService {
   final Uuid _uuid = const Uuid();
   final bool supabaseInitialized;
+  final SupabaseClient? _clientOverride;
 
-  SupabaseService({this.supabaseInitialized = false});
+  SupabaseService({
+    this.supabaseInitialized = false,
+    SupabaseClient? clientOverride,
+  }) : _clientOverride = clientOverride;
 
   bool get isLive => supabaseInitialized && SupabaseConfig.isConfigured;
 
-  SupabaseClient get _client => Supabase.instance.client;
+  SupabaseClient get _client => _clientOverride ?? Supabase.instance.client;
 
   // =========================================================================
   // SUPABASE STORAGE: UPLOAD FOTO PRODUK & MONITORING PENGGUNAAN STORAGE
@@ -298,26 +302,46 @@ class SupabaseService {
 
   Future<List<TransactionRecord>> fetchTransactions({DateTime? since}) async {
     if (!isLive) return since == null ? seedTransactions() : [];
-    var query = _client.from('transactions').select('*, transaction_items(*)');
-    if (since != null) {
-      query = query.gt('created_at', since.toUtc().toIso8601String());
+    const pageSize = 500;
+    const maxRows = 5000;
+    final all = <TransactionRecord>[];
+    for (int offset = 0; offset < maxRows; offset += pageSize) {
+      var query = _client.from('transactions').select('*, transaction_items(*)');
+      if (since != null) {
+        query = query.gt('created_at', since.toUtc().toIso8601String());
+      }
+      final res = await query
+          .order('created_at', ascending: false)
+          .range(offset, offset + pageSize - 1);
+      final batch = (res as List)
+          .map((e) => TransactionRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+      all.addAll(batch);
+      if (batch.length < pageSize) break;
     }
-    final res = await query.order('created_at', ascending: false).limit(200);
-    return (res as List)
-        .map((e) => TransactionRecord.fromJson(Map<String, dynamic>.from(e)))
-        .toList();
+    return all;
   }
 
   Future<List<StockMutation>> fetchStockMutations({DateTime? since}) async {
     if (!isLive) return since == null ? seedMutations() : [];
-    var query = _client.from('stock_mutations').select();
-    if (since != null) {
-      query = query.gt('created_at', since.toUtc().toIso8601String());
+    const pageSize = 500;
+    const maxRows = 5000;
+    final all = <StockMutation>[];
+    for (int offset = 0; offset < maxRows; offset += pageSize) {
+      var query = _client.from('stock_mutations').select();
+      if (since != null) {
+        query = query.gt('created_at', since.toUtc().toIso8601String());
+      }
+      final res = await query
+          .order('created_at', ascending: false)
+          .range(offset, offset + pageSize - 1);
+      final batch = (res as List)
+          .map((e) => StockMutation.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+      all.addAll(batch);
+      if (batch.length < pageSize) break;
     }
-    final res = await query.order('created_at', ascending: false).limit(150);
-    return (res as List)
-        .map((e) => StockMutation.fromJson(Map<String, dynamic>.from(e)))
-        .toList();
+    return all;
   }
 
   Future<List<CashExpense>> fetchExpenses({DateTime? since}) async {
@@ -339,7 +363,7 @@ class SupabaseService {
       if (since != null) {
         query = query.gt('created_at', since.toUtc().toIso8601String());
       }
-      final res = await query.order('created_at', ascending: false).limit(60);
+      final res = await query.order('created_at', ascending: false).limit(365);
       return (res as List)
           .map((e) => DailyClosingReport.fromJson(Map<String, dynamic>.from(e)))
           .toList();
@@ -366,7 +390,7 @@ class SupabaseService {
       if (since != null) {
         query = query.gt('created_at', since.toUtc().toIso8601String());
       }
-      final res = await query.order('created_at', ascending: false).limit(100);
+      final res = await query.order('created_at', ascending: false).limit(500);
       return (res as List)
           .map((e) => RestockReceipt.fromJson(Map<String, dynamic>.from(e)))
           .toList();
@@ -382,7 +406,7 @@ class SupabaseService {
       if (since != null) {
         query = query.gt('updated_at', since.toUtc().toIso8601String());
       }
-      final res = await query.order('reported_at', ascending: false).limit(100);
+      final res = await query.order('reported_at', ascending: false).limit(500);
       return (res as List)
           .map((e) => DefectReturnRecord.fromJson(Map<String, dynamic>.from(e)))
           .toList();
@@ -400,7 +424,7 @@ class SupabaseService {
         query = query.gt('updated_at', since.toUtc().toIso8601String());
       }
       final res =
-          await query.order('conducted_at', ascending: false).limit(100);
+          await query.order('conducted_at', ascending: false).limit(500);
       return (res as List)
           .map((e) =>
               StockOpnameAuditRecord.fromJson(Map<String, dynamic>.from(e)))
@@ -418,7 +442,7 @@ class SupabaseService {
       if (since != null) {
         query = query.gt('created_at', since.toUtc().toIso8601String());
       }
-      final res = await query.order('created_at', ascending: false).limit(200);
+      final res = await query.order('created_at', ascending: false).limit(1000);
       return (res as List)
           .map((e) => FloorTransferRecord.fromJson(Map<String, dynamic>.from(e)))
           .toList();
@@ -434,7 +458,7 @@ class SupabaseService {
       if (since != null) {
         query = query.gt('updated_at', since.toUtc().toIso8601String());
       }
-      final res = await query.order('ordered_at', ascending: false).limit(200);
+      final res = await query.order('ordered_at', ascending: false).limit(500);
       return (res as List)
           .map((e) => RestockOrderRecord.fromJson(Map<String, dynamic>.from(e)))
           .toList();

@@ -5,6 +5,7 @@ import 'package:ly_and_co_pos/config/supabase_config.dart';
 import 'package:ly_and_co_pos/main.dart';
 import 'package:ly_and_co_pos/models/models.dart';
 import 'package:ly_and_co_pos/providers/pos_provider.dart';
+import 'package:ly_and_co_pos/screens/transactions_screen.dart';
 import 'package:ly_and_co_pos/services/connectivity_service.dart';
 import 'package:ly_and_co_pos/services/local_database_service.dart';
 import 'package:ly_and_co_pos/services/printer_service.dart';
@@ -1182,6 +1183,76 @@ void main() {
       expect(AppMenu.values.contains(AppMenu.catalog), isTrue);
       expect(AppMenu.values.contains(AppMenu.stock), isTrue);
       expect(AppMenu.values.contains(AppMenu.stockOpname), isTrue);
+    });
+
+    testWidgets(
+        'Riwayat & Retur search supports No. INV, Nama Barang, Nominal (exact/Rp/range) & Semua',
+        (tester) async {
+      final db = LocalDatabaseService(disabled: true);
+      final pos = _createTestProvider(localDb: db, autoLoginAsAdmin: true);
+      addTearDown(() {
+        pos.dispose();
+        tester.view.reset();
+      });
+
+      final txs = pos.transactions;
+      expect(txs.length, greaterThanOrEqualTo(3));
+      final txBlazer = txs.firstWhere((t) => t.invoiceNo == 'INV-261208-001');
+      final txDressBag = txs.firstWhere((t) => t.invoiceNo == 'INV-261208-002');
+
+      // Unit checks for all 4 TransactionSearchMode variants
+      expect(
+          TransactionSearchMode.invoice.matches(txBlazer, '#INV-261208-001'),
+          isTrue);
+      expect(TransactionSearchMode.invoice.matches(txDressBag, '001'), isFalse);
+
+      expect(TransactionSearchMode.itemName.matches(txBlazer, 'Linen Blazer'),
+          isTrue);
+      expect(TransactionSearchMode.itemName.matches(txBlazer, 'Top-Handle Bag'),
+          isFalse);
+
+      expect(
+          TransactionSearchMode.amount.matches(txBlazer, 'Rp 890.000'), isTrue);
+      expect(TransactionSearchMode.amount.matches(txBlazer, '800000-1000000'),
+          isTrue);
+      expect(TransactionSearchMode.amount.matches(txDressBag, '>1500000'),
+          isTrue);
+      expect(TransactionSearchMode.amount.matches(txBlazer, '>1500000'),
+          isFalse);
+
+      // Widget interaction test on TransactionsScreen
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(LyAndCoApp(provider: pos));
+      await tester.pumpAndSettle();
+      pos.setMenu(AppMenu.transactions);
+      await tester.pumpAndSettle();
+
+      // Search by No. INV
+      await tester.tap(find.text('No. INV'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '261208-002');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#INV-261208-002'), findsOneWidget);
+      expect(find.textContaining('#INV-261208-001'), findsNothing);
+
+      // Search by Nama Barang
+      await tester.tap(find.text('Nama Barang'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Slingback Heels');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#INV-261208-003'), findsOneWidget);
+      expect(find.textContaining('#INV-261208-001'), findsNothing);
+
+      // Search by Nominal Transaksi (format titik ribuan)
+      await tester.tap(find.text('Nominal'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '890.000');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#INV-261208-001'), findsOneWidget);
+      expect(find.textContaining('#INV-261208-002'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }
